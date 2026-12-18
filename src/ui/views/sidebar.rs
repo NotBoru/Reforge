@@ -19,7 +19,10 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 .size(14.5)
                 .color(p.text_primary),
             Space::new().width(Length::Fill),
-            text("1.0").font(FONT_REGULAR).size(11).color(p.text_muted),
+            text(concat!("v", env!("CARGO_PKG_VERSION")))
+                .font(FONT_REGULAR)
+                .size(11)
+                .color(p.text_muted),
         ]
         .spacing(8)
         .align_y(Vertical::Center),
