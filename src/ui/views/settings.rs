@@ -1,6 +1,6 @@
 use crate::app::{App, Message};
 use crate::core::winapi::format_bytes;
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::ui::components::{
     h_divider, hover_row, page_header, primary_button, secondary_button, segmented_control,
     status_dot,
@@ -8,12 +8,12 @@ use crate::ui::components::{
 use crate::ui::icons;
 use crate::ui::motion;
 use crate::ui::theme::{
-    self, Palette, ThemeMode, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, GEMINI_LEGACY_DARK,
+    self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, GEMINI_LEGACY_DARK, Palette, ThemeMode,
     VESPER_DARK, VESPER_LIGHT,
 };
 use iced::alignment::Vertical;
 use iced::widget::{
-    button, column, container, mouse_area, progress_bar, row, scrollable, text, toggler, Space,
+    Space, button, column, container, mouse_area, progress_bar, row, scrollable, text, toggler,
 };
 use iced::{Color, Element, Length, Padding};
 
@@ -26,12 +26,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         p,
         s.settings_title,
         s.settings_sub,
-        secondary_button(
-            p,
-            s.refresh.into(),
-            Some(icons::refresh(13.0, p.text_secondary).into()),
-            Some(Message::RefreshSystemInfo),
-        ),
+        secondary_button(p, s.refresh.into(), None, Some(Message::RefreshSystemInfo)),
     );
 
     let theme_cards = row![
@@ -77,7 +72,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             "sw_system",
             ThemeMode::System,
             s.theme_system,
-            if pt { "Seguir o Windows" } else { "Match Windows" },
+            if pt {
+                "Seguir o Windows"
+            } else {
+                "Match Windows"
+            },
             VESPER_DARK.bg_canvas,
             VESPER_LIGHT.bg_canvas,
             p.accent,
@@ -217,10 +216,14 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
 
     let storage_strip = column![
         row![
-            text(if pt { "Disco do sistema (C:)" } else { "System drive (C:)" })
-                .font(FONT_MEDIUM)
-                .size(12.5)
-                .color(p.text_primary),
+            text(if pt {
+                "Disco do sistema (C:)"
+            } else {
+                "System drive (C:)"
+            })
+            .font(FONT_MEDIUM)
+            .size(12.5)
+            .color(p.text_primary),
             Space::new().width(Length::Fill),
             text(format!(
                 "{} {} {}",
@@ -235,7 +238,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         .align_y(Vertical::Center),
         progress_bar(0.0..=1.0, disk_ratio)
             .girth(Length::Fixed(5.0))
-            .style(theme::progress_style(p, p.accent)),
+            .style(theme::progress_style(p, p.text_primary)),
     ]
     .spacing(7);
 
@@ -271,11 +274,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                         Some(motion::spinner(
                             app.motion.spinner_phase,
                             13.0,
-                            p.accent,
+                            p.text_muted,
                             p.hairline,
                         ))
                     } else {
-                        Some(icons::download(13.0, p.text_secondary).into())
+                        None
                     },
                     if app.winget_bootstrapping {
                         None
@@ -305,26 +308,26 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 primary_button(
                     p,
                     s.export_profile.into(),
-                    Some(icons::save(13.0, p.accent_fg).into()),
+                    None,
                     Some(Message::ExportProfile),
                 ),
                 secondary_button(
                     p,
                     s.import_profile.into(),
-                    Some(icons::upload(13.0, p.text_secondary).into()),
+                    None,
                     Some(Message::ImportProfile),
                 ),
                 secondary_button(
                     p,
                     s.create_restore_point.into(),
-                    Some(icons::shield_check(13.0, p.accent).into()),
+                    None,
                     Some(Message::CreateRestorePoint),
                 ),
                 Space::new().width(Length::Fill),
                 secondary_button(
                     p,
                     "GitHub".into(),
-                    Some(icons::globe(13.0, p.text_secondary).into()),
+                    None,
                     Some(Message::OpenUrl(
                         "https://github.com/NotBoru/Reforge".into(),
                     )),
@@ -334,23 +337,25 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             .align_y(Vertical::Center),
         )
         .padding([2, 12]),
-        container(
-            row![
-                text("Reforge 1.0  ·  MIT")
-                    .font(FONT_REGULAR)
-                    .size(11.5)
-                    .color(p.text_muted),
-                Space::new().width(Length::Fill),
-                text(if app.motion.reduced_motion {
-                    if pt { "Movimento reduzido" } else { "Reduced motion" }
-                } else {
-                    ""
-                })
+        container(row![
+            text("Reforge 1.0  ·  MIT")
                 .font(FONT_REGULAR)
                 .size(11.5)
                 .color(p.text_muted),
-            ]
-        )
+            Space::new().width(Length::Fill),
+            text(if app.motion.reduced_motion {
+                if pt {
+                    "Movimento reduzido"
+                } else {
+                    "Reduced motion"
+                }
+            } else {
+                ""
+            })
+            .font(FONT_REGULAR)
+            .size(11.5)
+            .color(p.text_muted),
+        ])
         .padding([2, 12]),
     ]
     .spacing(12);
@@ -410,10 +415,7 @@ fn pref_row<'a>(
         container(
             row![
                 column![
-                    text(title)
-                        .font(FONT_MEDIUM)
-                        .size(13)
-                        .color(p.text_primary),
+                    text(title).font(FONT_MEDIUM).size(13).color(p.text_primary),
                     text(desc)
                         .font(FONT_REGULAR)
                         .size(12)
@@ -448,70 +450,68 @@ fn theme_swatch_card<'a>(
     let ht = app.motion.hover_level(key);
 
     // Mini window preview swatch
-    let preview = container(
-        row![
-            container(
-                column![
+    let preview = container(row![
+        container(
+            column![
+                container(Space::new())
+                    .width(Length::Fixed(16.0))
+                    .height(Length::Fixed(4.0))
+                    .style(theme::swatch_box_style(accent_c, Color::TRANSPARENT, 2.0)),
+                container(Space::new())
+                    .width(Length::Fixed(22.0))
+                    .height(Length::Fixed(3.0))
+                    .style(theme::swatch_box_style(
+                        Color::from_rgba(0.6, 0.6, 0.6, 0.35),
+                        Color::TRANSPARENT,
+                        2.0
+                    )),
+            ]
+            .spacing(4)
+            .padding(6),
+        )
+        .width(Length::Fixed(36.0))
+        .height(Length::Fill)
+        .style(theme::swatch_box_style(sidebar_c, Color::TRANSPARENT, 5.0)),
+        container(
+            column![
+                row![
                     container(Space::new())
-                        .width(Length::Fixed(16.0))
-                        .height(Length::Fixed(4.0))
-                        .style(theme::swatch_box_style(accent_c, Color::TRANSPARENT, 2.0)),
-                    container(Space::new())
-                        .width(Length::Fixed(22.0))
-                        .height(Length::Fixed(3.0))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(5.0))
                         .style(theme::swatch_box_style(
-                            Color::from_rgba(0.6, 0.6, 0.6, 0.35),
+                            Color::from_rgba(0.6, 0.6, 0.6, 0.25),
+                            Color::TRANSPARENT,
+                            2.0
+                        )),
+                    container(Space::new())
+                        .width(Length::Fixed(18.0))
+                        .height(Length::Fixed(5.0))
+                        .style(theme::swatch_box_style(accent_c, Color::TRANSPARENT, 2.5)),
+                ]
+                .spacing(6),
+                row![
+                    container(Space::new())
+                        .width(Length::Fixed(6.0))
+                        .height(Length::Fixed(6.0))
+                        .style(theme::dot_style(dot_c)),
+                    container(Space::new())
+                        .width(Length::Fill)
+                        .height(Length::Fixed(4.0))
+                        .style(theme::swatch_box_style(
+                            Color::from_rgba(0.6, 0.6, 0.6, 0.18),
                             Color::TRANSPARENT,
                             2.0
                         )),
                 ]
-                .spacing(4)
-                .padding(6),
-            )
-            .width(Length::Fixed(36.0))
-            .height(Length::Fill)
-            .style(theme::swatch_box_style(sidebar_c, Color::TRANSPARENT, 5.0)),
-            container(
-                column![
-                    row![
-                        container(Space::new())
-                            .width(Length::Fill)
-                            .height(Length::Fixed(5.0))
-                            .style(theme::swatch_box_style(
-                                Color::from_rgba(0.6, 0.6, 0.6, 0.25),
-                                Color::TRANSPARENT,
-                                2.0
-                            )),
-                        container(Space::new())
-                            .width(Length::Fixed(18.0))
-                            .height(Length::Fixed(5.0))
-                            .style(theme::swatch_box_style(accent_c, Color::TRANSPARENT, 2.5)),
-                    ]
-                    .spacing(6),
-                    row![
-                        container(Space::new())
-                            .width(Length::Fixed(6.0))
-                            .height(Length::Fixed(6.0))
-                            .style(theme::dot_style(dot_c)),
-                        container(Space::new())
-                            .width(Length::Fill)
-                            .height(Length::Fixed(4.0))
-                            .style(theme::swatch_box_style(
-                                Color::from_rgba(0.6, 0.6, 0.6, 0.18),
-                                Color::TRANSPARENT,
-                                2.0
-                            )),
-                    ]
-                    .spacing(5)
-                    .align_y(Vertical::Center),
-                ]
-                .spacing(8)
-                .padding(8),
-            )
-            .width(Length::Fill)
-            .height(Length::Fill),
-        ],
-    )
+                .spacing(5)
+                .align_y(Vertical::Center),
+            ]
+            .spacing(8)
+            .padding(8),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill),
+    ])
     .width(Length::Fill)
     .height(Length::Fixed(48.0))
     .style(theme::swatch_box_style(canvas_c, p.hairline, 6.0));

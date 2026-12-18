@@ -7,8 +7,8 @@ mod i18n;
 mod ui;
 
 use app::App;
-use iced::window;
 use iced::Size;
+use iced::window;
 use ui::theme::{
     FONT_REGULAR, INTER_BOLD_BYTES, INTER_MEDIUM_BYTES, INTER_REGULAR_BYTES, INTER_SEMIBOLD_BYTES,
 };

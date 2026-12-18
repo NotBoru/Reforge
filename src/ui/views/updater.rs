@@ -7,7 +7,7 @@ use crate::ui::components::{
 };
 use crate::ui::icons;
 use crate::ui::motion;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette};
 use iced::alignment::Vertical;
 use iced::widget::{button, column, row, scrollable, text};
 use iced::{Element, Length, Padding};
@@ -30,7 +30,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         actions = actions.push(secondary_button(
             p,
             format!("{} ({failed_count})", s.retry_failed),
-            Some(icons::rotate_ccw(13.0, p.warning).into()),
+            None,
             Some(Message::RetryFailedUpdates),
         ));
     }
@@ -47,11 +47,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 Some(motion::spinner(
                     app.motion.spinner_phase,
                     13.0,
-                    p.accent,
+                    p.text_muted,
                     p.hairline,
                 ))
             } else {
-                Some(icons::refresh(13.0, p.text_secondary).into())
+                None
             },
             if app.updates_checking || app.updates_running {
                 None
@@ -72,21 +72,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 Some(motion::spinner(
                     app.motion.spinner_phase,
                     13.0,
-                    p.accent_fg,
+                    p.text_muted,
                     p.hairline,
                 ))
             } else {
-                Some(
-                    icons::download(
-                        13.0,
-                        if selected_count > 0 {
-                            p.accent_fg
-                        } else {
-                            p.text_muted
-                        },
-                    )
-                    .into(),
-                )
+                None
             },
             if selected_count > 0 && !app.updates_running {
                 Some(Message::RunSelectedUpdates)
@@ -107,7 +97,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     if app.updates_checking {
         body = body.push(empty_state(
             p,
-            motion::spinner(app.motion.spinner_phase, 22.0, p.accent, p.hairline),
+            motion::spinner(app.motion.spinner_phase, 22.0, p.text_primary, p.hairline),
             s.scanning,
             "",
         ));
@@ -163,30 +153,32 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                     })
                     .into(),
                     UpdateItemStatus::Updating => row![
-                        motion::spinner(app.motion.spinner_phase, 13.0, p.accent, p.hairline),
+                        motion::spinner(
+                            app.motion.spinner_phase,
+                            13.0,
+                            p.text_secondary,
+                            p.hairline
+                        ),
                         text(s.working)
                             .font(FONT_MEDIUM)
                             .size(11.5)
-                            .color(p.accent),
+                            .color(p.text_secondary),
                     ]
                     .spacing(6)
                     .align_y(Vertical::Center)
                     .into(),
                     UpdateItemStatus::Updated => status_dot(p.success, Some("Updated"), p),
-                    UpdateItemStatus::Failed(_) => button(
-                        text(s.retry)
-                            .font(FONT_MEDIUM)
-                            .size(12)
-                            .color(p.danger),
-                    )
-                    .padding([6, 11])
-                    .style(theme::btn_ghost(p))
-                    .on_press_maybe(if app.updates_running {
-                        None
-                    } else {
-                        Some(Message::RunSingleUpdate(upd.id.clone()))
-                    })
-                    .into(),
+                    UpdateItemStatus::Failed(_) => {
+                        button(text(s.retry).font(FONT_MEDIUM).size(12).color(p.danger))
+                            .padding([6, 11])
+                            .style(theme::btn_ghost(p))
+                            .on_press_maybe(if app.updates_running {
+                                None
+                            } else {
+                                Some(Message::RunSingleUpdate(upd.id.clone()))
+                            })
+                            .into()
+                    }
                 };
 
                 let row_btn = button(

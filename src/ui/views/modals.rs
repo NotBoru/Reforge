@@ -2,17 +2,16 @@ use crate::app::{ActiveModal, App, Message};
 use crate::core::catalog::DirectSource;
 use crate::core::uninstaller::UninstallStage;
 use crate::core::winapi::format_bytes;
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::ui::components::{
     app_logo, destructive_button, modal_shell, primary_button, secondary_button, soft_panel,
     status_dot,
 };
-use crate::ui::icons;
 use crate::ui::motion;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette};
 use iced::alignment::Vertical;
-use iced::widget::{checkbox, column, container, row, scrollable, text, Space};
-use iced::{Color, Element, Length};
+use iced::widget::{Space, checkbox, column, container, row, scrollable, text};
+use iced::{Element, Length};
 
 pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a, Message> {
     let s = tr(app.config.lang);
@@ -116,7 +115,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                 destructive_button(
                     p,
                     format!("{} ({})", s.uninstall_selected, apps.len()),
-                    Some(icons::trash(13.0, Color::WHITE).into()),
+                    None,
                     Some(Message::ConfirmBulkUninstall),
                 ),
             ]
@@ -163,7 +162,12 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                             .color(p.text_muted)
                             .into(),
                         UninstallStage::ClosingProcesses(n) => row![
-                            motion::spinner(app.motion.spinner_phase, 13.0, p.accent, p.hairline),
+                            motion::spinner(
+                                app.motion.spinner_phase,
+                                13.0,
+                                p.text_secondary,
+                                p.hairline
+                            ),
                             text(format!("Closing {n} process(es)..."))
                                 .font(FONT_MEDIUM)
                                 .size(11.5)
@@ -173,17 +177,27 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                         .align_y(Vertical::Center)
                         .into(),
                         UninstallStage::RunningUninstaller => row![
-                            motion::spinner(app.motion.spinner_phase, 13.0, p.accent, p.hairline),
+                            motion::spinner(
+                                app.motion.spinner_phase,
+                                13.0,
+                                p.text_secondary,
+                                p.hairline
+                            ),
                             text("Uninstalling...")
                                 .font(FONT_MEDIUM)
                                 .size(11.5)
-                                .color(p.accent),
+                                .color(p.text_secondary),
                         ]
                         .spacing(7)
                         .align_y(Vertical::Center)
                         .into(),
                         UninstallStage::Verifying => row![
-                            motion::spinner(app.motion.spinner_phase, 13.0, p.accent, p.hairline),
+                            motion::spinner(
+                                app.motion.spinner_phase,
+                                13.0,
+                                p.text_secondary,
+                                p.hairline
+                            ),
                             text("Verifying...")
                                 .font(FONT_MEDIUM)
                                 .size(11.5)
@@ -207,28 +221,25 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                         UninstallStage::Failed(_) => status_dot(p.danger, Some("Failed"), p),
                     };
 
-                    let mut col = column![row![
-                        app_logo(app.installed_icon(&it.app_id), &it.app_name, 22.0, p),
-                        text(&it.app_name)
-                            .font(FONT_MEDIUM)
-                            .size(12.5)
-                            .color(p.text_primary)
-                            .width(Length::Fill),
-                        status_el,
+                    let mut col = column![
+                        row![
+                            app_logo(app.installed_icon(&it.app_id), &it.app_name, 22.0, p),
+                            text(&it.app_name)
+                                .font(FONT_MEDIUM)
+                                .size(12.5)
+                                .color(p.text_primary)
+                                .width(Length::Fill),
+                            status_el,
+                        ]
+                        .spacing(10)
+                        .align_y(Vertical::Center)
                     ]
-                    .spacing(10)
-                    .align_y(Vertical::Center)]
                     .spacing(3);
 
                     if let UninstallStage::StillPresent(msg) | UninstallStage::Failed(msg) =
                         &it.stage
                     {
-                        col = col.push(
-                            text(msg)
-                                .font(FONT_REGULAR)
-                                .size(11)
-                                .color(p.text_muted),
-                        );
+                        col = col.push(text(msg).font(FONT_REGULAR).size(11).color(p.text_muted));
                     }
 
                     container(col)
@@ -243,7 +254,9 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                 .collect();
 
             let body = scrollable(soft_panel(p, rows))
-                .height(Length::Fixed((items.len() as f32 * 52.0).clamp(72.0, 280.0)))
+                .height(Length::Fixed(
+                    (items.len() as f32 * 52.0).clamp(72.0, 280.0),
+                ))
                 .style(theme::scrollable_style(p));
 
             let mut footer = row![Space::new().width(Length::Fill)]
@@ -254,7 +267,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                     footer = footer.push(primary_button(
                         p,
                         s.scan_traces.into(),
-                        Some(icons::search(13.0, p.accent_fg).into()),
+                        None,
                         Some(Message::ProceedToBatchTraceScan),
                     ));
                 }
@@ -267,7 +280,12 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
             } else {
                 footer = footer.push(
                     row![
-                        motion::spinner(app.motion.spinner_phase, 14.0, p.accent, p.hairline),
+                        motion::spinner(
+                            app.motion.spinner_phase,
+                            14.0,
+                            p.text_secondary,
+                            p.hairline
+                        ),
                         text(s.working)
                             .font(FONT_MEDIUM)
                             .size(12)
@@ -303,7 +321,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                             .size(12)
                             .color(p.text_secondary)
                             .width(Length::Fixed(115.0)),
-                        text(if val.is_empty() { "—".into() } else { val })
+                        text(if val.is_empty() { "-".into() } else { val })
                             .font(FONT_REGULAR)
                             .size(12)
                             .color(p.text_primary)
@@ -349,11 +367,17 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                         if inst.estimated_size_bytes > 0 {
                             format_bytes(inst.estimated_size_bytes)
                         } else {
-                            "—".into()
+                            "-".into()
                         },
                     ),
-                    meta_row(if pt { "Instalado" } else { "Installed" }, inst.install_date.clone()),
-                    meta_row(if pt { "Local" } else { "Location" }, inst.install_location.clone()),
+                    meta_row(
+                        if pt { "Instalado" } else { "Installed" },
+                        inst.install_date.clone(),
+                    ),
+                    meta_row(
+                        if pt { "Local" } else { "Location" },
+                        inst.install_location.clone(),
+                    ),
                     meta_row(
                         if pt { "Registro" } else { "Registry" },
                         format!("{}\\{}", inst.reg_root.as_str(), inst.reg_subkey),
@@ -368,7 +392,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                 footer = footer.push(secondary_button(
                     p,
                     s.open_folder.into(),
-                    Some(icons::folder(13.0, p.text_secondary).into()),
+                    None,
                     Some(Message::OpenPath(inst.install_location.clone())),
                 ));
             }
@@ -376,7 +400,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                 .push(secondary_button(
                     p,
                     s.scan_traces.into(),
-                    Some(icons::search(13.0, p.accent).into()),
+                    None,
                     Some(Message::DeepScanApps(vec![inst.clone()])),
                 ))
                 .push(Space::new().width(Length::Fill))
@@ -502,7 +526,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                 secondary_button(
                     p,
                     "Site".into(),
-                    Some(icons::globe(13.0, p.text_secondary).into()),
+                    None,
                     Some(Message::OpenUrl(format!("https://{}", cat_app.domain))),
                 ),
                 Space::new().width(Length::Fill),
@@ -574,12 +598,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
             let footer = row![
                 Space::new().width(Length::Fill),
                 secondary_button(p, s.cancel.into(), None, Some(Message::CloseModal)),
-                primary_button(
-                    p,
-                    title.into(),
-                    None,
-                    Some(Message::ExecuteConfirmedTweaks),
-                ),
+                primary_button(p, title.into(), None, Some(Message::ExecuteConfirmedTweaks),),
             ]
             .spacing(8)
             .align_y(Vertical::Center);
@@ -634,7 +653,9 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                     .size(12)
                     .color(p.text_secondary),
                 scrollable(soft_panel(p, rows))
-                    .height(Length::Fixed((packages.len() as f32 * 38.0).clamp(60.0, 220.0)))
+                    .height(Length::Fixed(
+                        (packages.len() as f32 * 38.0).clamp(60.0, 220.0)
+                    ))
                     .style(theme::scrollable_style(p)),
             ]
             .spacing(12);
@@ -645,7 +666,7 @@ pub fn view<'a>(app: &'a App, modal: &'a ActiveModal, p: Palette) -> Element<'a,
                 destructive_button(
                     p,
                     format!("{} ({})", s.remove_selected, packages.len()),
-                    Some(icons::trash(13.0, Color::WHITE).into()),
+                    None,
                     Some(Message::ExecuteConfirmedDebloat),
                 ),
             ]

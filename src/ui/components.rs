@@ -1,8 +1,8 @@
 use crate::ui::icons;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::{self, Handle as ImageHandle};
-use iced::widget::{button, column, container, mouse_area, row, text, text_input, Space};
+use iced::widget::{Space, button, column, container, mouse_area, row, text, text_input};
 use iced::{Color, Element, Length, Padding};
 
 pub fn page_header<'a, M: 'a>(
@@ -11,10 +11,12 @@ pub fn page_header<'a, M: 'a>(
     subtitle: &'a str,
     actions: Element<'a, M>,
 ) -> Element<'a, M> {
-    let mut left = column![text(title)
-        .font(FONT_SEMIBOLD)
-        .size(20)
-        .color(p.text_primary)]
+    let mut left = column![
+        text(title)
+            .font(FONT_SEMIBOLD)
+            .size(20)
+            .color(p.text_primary)
+    ]
     .spacing(2);
 
     if !subtitle.is_empty() {
@@ -162,10 +164,12 @@ pub fn section_heading<'a, M: 'a>(
     title: &'a str,
     trailing: Option<String>,
 ) -> Element<'a, M> {
-    let mut r = row![text(title)
-        .font(FONT_SEMIBOLD)
-        .size(12)
-        .color(p.text_secondary)]
+    let mut r = row![
+        text(title)
+            .font(FONT_SEMIBOLD)
+            .size(12)
+            .color(p.text_secondary)
+    ]
     .align_y(Vertical::Center);
 
     if let Some(meta) = trailing {
@@ -420,20 +424,18 @@ pub fn modal_shell<'a, M: Clone + 'a>(
         );
     }
 
-    let sheet = container(
-        column![
-            container(header_row).padding(Padding {
-                top: 18.0,
-                right: 20.0,
-                bottom: 14.0,
-                left: 20.0,
-            }),
-            h_divider(p),
-            container(body).padding([16, 20]),
-            h_divider(p),
-            container(footer).padding([14, 20]),
-        ],
-    )
+    let sheet = container(column![
+        container(header_row).padding(Padding {
+            top: 18.0,
+            right: 20.0,
+            bottom: 14.0,
+            left: 20.0,
+        }),
+        h_divider(p),
+        container(body).padding([16, 20]),
+        h_divider(p),
+        container(footer).padding([14, 20]),
+    ])
     .width(Length::Fixed(width))
     .style(theme::modal_sheet_style(p));
 
@@ -441,11 +443,8 @@ pub fn modal_shell<'a, M: Clone + 'a>(
 
     let offset_top = (1.0 - alpha.clamp(0.0, 1.0)) * 3.0;
     let backdrop_content = container(
-        column![
-            Space::new().height(Length::Fixed(offset_top)),
-            sheet_guard,
-        ]
-        .align_x(Horizontal::Center),
+        column![Space::new().height(Length::Fixed(offset_top)), sheet_guard,]
+            .align_x(Horizontal::Center),
     )
     .width(Length::Fill)
     .height(Length::Fill)

@@ -3,9 +3,9 @@ use crate::core::updater::UpdateItemStatus;
 use crate::i18n::tr;
 use crate::ui::components::h_divider;
 use crate::ui::icons;
-use crate::ui::theme::{self, Palette, ThemeMode, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette, ThemeMode};
 use iced::alignment::Vertical;
-use iced::widget::{button, column, container, mouse_area, row, text, Space};
+use iced::widget::{Space, button, column, container, mouse_area, row, text};
 use iced::{Element, Length, Padding};
 
 pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
@@ -19,10 +19,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 .size(14.5)
                 .color(p.text_primary),
             Space::new().width(Length::Fill),
-            text("1.0")
-                .font(FONT_REGULAR)
-                .size(11)
-                .color(p.text_muted),
+            text("1.0").font(FONT_REGULAR).size(11).color(p.text_muted),
         ]
         .spacing(8)
         .align_y(Vertical::Center),
@@ -70,16 +67,13 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         if let Some((n, accent_badge)) = count {
             if n > 0 {
                 r = r.push(
-                    container(
-                        text(n.to_string())
-                            .font(FONT_SEMIBOLD)
-                            .size(10.5)
-                            .color(if accent_badge {
-                                p.accent_fg
-                            } else {
-                                p.text_muted
-                            }),
-                    )
+                    container(text(n.to_string()).font(FONT_SEMIBOLD).size(10.5).color(
+                        if accent_badge {
+                            p.accent_fg
+                        } else {
+                            p.text_muted
+                        },
+                    ))
                     .padding([1, 6])
                     .style(move |t| {
                         if accent_badge {
@@ -105,13 +99,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     };
 
     let group_header = |title: &'a str| {
-        container(
-            text(title)
-                .font(FONT_MEDIUM)
-                .size(10)
-                .color(p.text_muted),
-        )
-        .padding(Padding {
+        container(text(title).font(FONT_MEDIUM).size(10).color(p.text_muted)).padding(Padding {
             top: 12.0,
             right: 10.0,
             bottom: 4.0,
@@ -160,14 +148,14 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             Tab::Cleaner,
             "nav_clean",
             s.tab_cleaner,
-            icons::cleaner(15.0, ic_col(Tab::Cleaner)).into(),
+            icons::broom(15.0, ic_col(Tab::Cleaner)).into(),
             None,
         ),
         nav_item(
             Tab::Debloater,
             "nav_debloat",
             s.tab_debloater,
-            icons::package_x(15.0, ic_col(Tab::Debloater)).into(),
+            icons::eraser(15.0, ic_col(Tab::Debloater)).into(),
             if !app.bloat_packages.is_empty() {
                 Some((app.bloat_packages.len(), false))
             } else {
@@ -178,14 +166,21 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             Tab::Startup,
             "nav_start",
             s.tab_startup,
-            icons::zap(15.0, ic_col(Tab::Startup)).into(),
+            icons::rocket_launch(15.0, ic_col(Tab::Startup)).into(),
             None,
         ),
         nav_item(
             Tab::Tweaks,
             "nav_tweak",
             s.tab_tweaks,
-            icons::sliders(15.0, ic_col(Tab::Tweaks)).into(),
+            icons::faders(15.0, ic_col(Tab::Tweaks)).into(),
+            None,
+        ),
+        nav_item(
+            Tab::Specs,
+            "nav_specs",
+            s.tab_specs,
+            icons::cpu(15.0, ic_col(Tab::Specs)).into(),
             None,
         ),
     ]

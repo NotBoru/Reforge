@@ -1,8 +1,8 @@
 use crate::core::catalog::{CatalogApp, DirectSource, InstallerKind};
-use crate::core::winapi::{hidden_tokio_cmd, verify_authenticode_signature};
+use crate::core::winapi::{hidden_tokio_cmd, is_elevated, to_wide, verify_authenticode_signature};
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, RANGE, USER_AGENT};
 use reqwest::Client;
+use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, RANGE, USER_AGENT};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::fs::{self, File, OpenOptions};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
-use tokio::sync::{mpsc, Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, mpsc};
 
 static SHARED_CLIENT: OnceLock<Client> = OnceLock::new();
 
@@ -254,7 +254,9 @@ async fn fast_download_once(
     }
 
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+        fs::create_dir_all(parent)
+            .await
+            .map_err(|e| e.to_string())?;
     }
 
     const MIN_SEGMENTED_BYTES: u64 = 4 * 1024 * 1024;
@@ -407,79 +409,228 @@ async fn fast_download_once(
     Ok(())
 }
 
+fn quote_arg(arg: &str) -> String {
+    if arg.is_empty() || (!arg.contains(' ') && !arg.contains('"') && !arg.contains('\t')) {
+        return arg.to_string();
+    }
+    format!("\"{}\"", arg.replace('"', "\\\""))
+}
+
+fn is_elevation_needed(code: i64, msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    matches!(code, 5 | 1603 | 740 | 1223 | -2147024891)
+        || lower.contains("administrator")
+        || lower.contains("elevation")
+        || lower.contains("access is denied")
+        || lower.contains("acesso negado")
+}
+
+/// Starts a process through the shell with `runas`, waits for it, returns its exit code.
+async fn run_elevated_wait(program: &Path, args: &[String]) -> Result<u32, String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, INFINITE, WaitForSingleObject,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let program = program.to_path_buf();
+    let params = args
+        .iter()
+        .map(|a| quote_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    tokio::task::spawn_blocking(move || {
+        let verb = to_wide("runas");
+        let file = to_wide(&program.to_string_lossy());
+        let params_wide = if params.is_empty() {
+            None
+        } else {
+            Some(to_wide(&params))
+        };
+
+        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOCLOSEPROCESS;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = file.as_ptr();
+        info.lpParameters = params_wide
+            .as_ref()
+            .map(|p| p.as_ptr())
+            .unwrap_or(std::ptr::null());
+        info.nShow = SW_SHOWNORMAL;
+
+        let ok = unsafe { ShellExecuteExW(&mut info) };
+        if ok == 0 {
+            return Err("UAC cancelled or elevated launch failed".to_string());
+        }
+        if info.hProcess.is_null() {
+            return Ok(0u32);
+        }
+        unsafe {
+            WaitForSingleObject(info.hProcess, INFINITE);
+        }
+        let mut code: u32 = 0;
+        unsafe {
+            GetExitCodeProcess(info.hProcess, &mut code);
+            CloseHandle(info.hProcess);
+        }
+        Ok(code)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 async fn run_local_installer(
     file_path: &Path,
     kind: InstallerKind,
     silent_args: &[&str],
     msi_lock: &Mutex<()>,
 ) -> Result<(), String> {
-    let status = match kind {
+    let (program, args): (String, Vec<String>) = match kind {
         InstallerKind::Msi => {
-            let _guard = msi_lock.lock().await;
-            let mut cmd = hidden_tokio_cmd("msiexec");
-            cmd.arg("/i").arg(file_path);
-            for arg in silent_args {
-                cmd.arg(arg);
-            }
-            cmd.status().await.map_err(|e| e.to_string())?
+            let mut args = vec!["/i".to_string(), file_path.to_string_lossy().to_string()];
+            args.extend(silent_args.iter().map(|a| a.to_string()));
+            ("msiexec".to_string(), args)
         }
-        InstallerKind::Exe => {
-            let mut cmd = hidden_tokio_cmd(&file_path.to_string_lossy());
-            for arg in silent_args {
-                cmd.arg(arg);
-            }
-            cmd.status().await.map_err(|e| e.to_string())?
-        }
+        InstallerKind::Exe => (
+            file_path.to_string_lossy().to_string(),
+            silent_args.iter().map(|a| a.to_string()).collect(),
+        ),
     };
 
-    let code = status.code().unwrap_or(-1);
-    if status.success() || code == 3010 || code == 1641 {
-        Ok(())
+    let mut cmd = hidden_tokio_cmd(&program);
+    cmd.args(&args);
+    let status = if matches!(kind, InstallerKind::Msi) {
+        let _guard = msi_lock.lock().await;
+        cmd.status().await.map_err(|e| e.to_string())?
     } else {
-        Err(format!("Installer exited with code {code}"))
+        cmd.status().await.map_err(|e| e.to_string())?
+    };
+
+    let code = status.code().unwrap_or(-1) as i64;
+    if status.success() || code == 3010 || code == 1641 {
+        return Ok(());
+    }
+
+    // Many vendor installers need elevation; UAC is requested only when needed.
+    if !is_elevated() && is_elevation_needed(code, "") {
+        let elevated = run_elevated_wait(Path::new(&program), &args).await?;
+        if elevated == 0 || elevated == 3010 || elevated == 1641 {
+            return Ok(());
+        }
+        return Err(format!("Installer exit code {elevated}"));
+    }
+
+    Err(format!("Installer exit code {code}"))
+}
+
+fn winget_args(winget_id: &str, scope: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "install".to_string(),
+        "--id".to_string(),
+        winget_id.to_string(),
+        "-e".to_string(),
+        "--silent".to_string(),
+        "--source".to_string(),
+        "winget".to_string(),
+        "--accept-package-agreements".to_string(),
+        "--accept-source-agreements".to_string(),
+        "--disable-interactivity".to_string(),
+    ];
+    if let Some(scope) = scope {
+        args.push("--scope".to_string());
+        args.push(scope.to_string());
+    }
+    args
+}
+
+fn winget_exit_ok(code: i64) -> bool {
+    // success, reboot required, already installed
+    matches!(code as u32, 0 | 3010 | 1641 | 0x8A15_002B)
+}
+
+fn short_winget_error(stdout: &str, stderr: &str, code: i64) -> String {
+    let pick = |text: &str| {
+        text.trim()
+            .lines()
+            .rev()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut msg = pick(stderr);
+    if msg.is_empty() {
+        msg = pick(stdout);
+    }
+    if msg.len() > 160 {
+        msg.truncate(157);
+        msg.push_str("...");
+    }
+    if msg.is_empty() {
+        format!("winget exit code {code}")
+    } else {
+        msg
     }
 }
 
-async fn run_winget_install(winget_id: &str) -> Result<(), String> {
+async fn winget_once(winget_id: &str, scope: Option<&str>) -> Result<(), String> {
     let output = hidden_tokio_cmd("winget")
-        .args([
-            "install",
-            "--id",
-            winget_id,
-            "-e",
-            "--silent",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ])
+        .args(winget_args(winget_id, scope))
         .output()
         .await
-        .map_err(|e| format!("Failed to invoke winget: {e}"))?;
+        .map_err(|e| format!("winget launch failed: {e}"))?;
 
-    let code = output.status.code().unwrap_or(-1);
-    if output.status.success() || code == -1978335189 {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let msg = if !stderr.trim().is_empty() {
-            stderr
-                .trim()
-                .lines()
-                .last()
-                .unwrap_or("winget error")
-                .to_string()
-        } else {
-            stdout
-                .trim()
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("winget install failed")
-                .to_string()
-        };
-        Err(msg)
+    let code = output.status.code().unwrap_or(-1) as i64;
+    if winget_exit_ok(code) {
+        return Ok(());
     }
+    Err(short_winget_error(
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+        code,
+    ))
+}
+
+static WINGET_GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+async fn run_winget_install(winget_id: &str) -> Result<(), String> {
+    // WinGet serializes installs internally; running many at once causes 0x8A15xxxx
+    // failures and MSI mutex contention. One at a time, downloads stay parallel.
+    let gate = WINGET_GATE.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = gate.lock().await;
+
+    let mut last;
+
+    // 1. default scope
+    match winget_once(winget_id, None).await {
+        Ok(()) => return Ok(()),
+        Err(_) => {}
+    }
+
+    // 2. per-user install (Spotify, Discord, Teams style packages)
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    match winget_once(winget_id, Some("user")).await {
+        Ok(()) => return Ok(()),
+        Err(e) => last = e,
+    }
+
+    // 3. elevate once when the package needs machine scope
+    if !is_elevated() && is_elevation_needed(-1, &last) {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let args = winget_args(winget_id, None);
+        match run_elevated_wait(Path::new("winget"), &args).await {
+            Ok(code) if winget_exit_ok(code as i64) => return Ok(()),
+            Ok(code) => last = format!("winget exit code {code}"),
+            Err(e) => last = e,
+        }
+    }
+
+    Err(last)
 }
 
 pub fn temp_download_dir() -> PathBuf {
@@ -744,7 +895,13 @@ pub async fn load_full_winget_index() -> Result<Vec<WingetSearchResult>, String>
 
     // Primary: dump entire live official Microsoft WinGet catalog (16,000+ packages, always up to date)
     if let Ok(output) = hidden_tokio_cmd("winget")
-        .args(["search", ".", "--source", "winget", "--accept-source-agreements"])
+        .args([
+            "search",
+            ".",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+        ])
         .output()
         .await
     {
@@ -1017,7 +1174,9 @@ pub async fn bootstrap_winget() -> Result<String, String> {
         .ok_or_else(|| "Could not find AppInstaller .msixbundle asset.".to_string())?;
 
     let tmp_dir = std::env::temp_dir().join("Reforge").join("winget_boot");
-    fs::create_dir_all(&tmp_dir).await.map_err(|e| e.to_string())?;
+    fs::create_dir_all(&tmp_dir)
+        .await
+        .map_err(|e| e.to_string())?;
     let bundle_path = tmp_dir.join(&bundle.name);
 
     let bytes = client
@@ -1028,7 +1187,9 @@ pub async fn bootstrap_winget() -> Result<String, String> {
         .bytes()
         .await
         .map_err(|e| e.to_string())?;
-    fs::write(&bundle_path, &bytes).await.map_err(|e| e.to_string())?;
+    fs::write(&bundle_path, &bytes)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let ps = format!(
         "Add-AppxPackage -Path '{}' -ForceApplicationShutdown -ErrorAction Stop",
@@ -1063,7 +1224,10 @@ mod tests {
 
     #[test]
     fn encodes_query_and_extracts_homepage_domain() {
-        assert_eq!(encode_query_component("lunar client+mc"), "lunar%20client%2Bmc");
+        assert_eq!(
+            encode_query_component("lunar client+mc"),
+            "lunar%20client%2Bmc"
+        );
         assert_eq!(
             extract_domain_from_url("https://www.lunarclient.com/download"),
             "lunarclient.com"

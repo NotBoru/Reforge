@@ -8,10 +8,10 @@ use crate::ui::components::{
 };
 use crate::ui::icons;
 use crate::ui::motion;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette};
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, checkbox, column, container, row, scrollable, text, Space};
-use iced::{Color, Element, Length, Padding};
+use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text};
+use iced::{Element, Length, Padding};
 
 pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     let s = tr(app.config.lang);
@@ -39,20 +39,20 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             .push(secondary_button(
                 p,
                 s.scan_traces.into(),
-                Some(icons::search(13.0, p.accent).into()),
+                None,
                 Some(Message::DeepScanSelectedApps),
             ))
             .push(destructive_button(
                 p,
                 format!("{} ({sel_count})", s.uninstall_selected),
-                Some(icons::trash(13.0, Color::WHITE).into()),
+                None,
                 Some(Message::PromptBulkUninstall),
             ));
     } else {
         actions = actions.push(secondary_button(
             p,
             s.refresh.into(),
-            Some(icons::refresh(13.0, p.text_secondary).into()),
+            None,
             Some(Message::RefreshInstalledApps),
         ));
     }
@@ -154,10 +154,10 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                     if pt { "Aplicativo" } else { "Application" },
                     filtered.len()
                 ))
-                    .font(FONT_MEDIUM)
-                    .size(11)
-                    .color(p.text_muted)
-                    .width(Length::Fill),
+                .font(FONT_MEDIUM)
+                .size(11)
+                .color(p.text_muted)
+                .width(Length::Fill),
                 text(s.sort_size)
                     .font(FONT_MEDIUM)
                     .size(11)
@@ -194,7 +194,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         .into()
 }
 
-fn view_installed_row<'a>(app: &'a App, inst: &'a InstalledApp, p: Palette) -> Element<'a, Message> {
+fn view_installed_row<'a>(
+    app: &'a App,
+    inst: &'a InstalledApp,
+    p: Palette,
+) -> Element<'a, Message> {
     let selected = app.selected_uninstall_ids.contains(&inst.id);
     let hkey = format!("uninst_{}", inst.id);
     let ht = app.motion.hover_level(&hkey);
@@ -202,7 +206,7 @@ fn view_installed_row<'a>(app: &'a App, inst: &'a InstalledApp, p: Palette) -> E
     let size_str = if inst.estimated_size_bytes > 0 {
         format_bytes(inst.estimated_size_bytes)
     } else {
-        "—".into()
+        "-".into()
     };
     let meta = match (inst.publisher.is_empty(), inst.version.is_empty()) {
         (false, false) => format!("{}  ·  {}", inst.publisher, inst.version),
@@ -220,10 +224,7 @@ fn view_installed_row<'a>(app: &'a App, inst: &'a InstalledApp, p: Palette) -> E
                     .font(FONT_SEMIBOLD)
                     .size(13)
                     .color(p.text_primary),
-                text(meta)
-                    .font(FONT_REGULAR)
-                    .size(11.5)
-                    .color(p.text_muted),
+                text(meta).font(FONT_REGULAR).size(11.5).color(p.text_muted),
             ]
             .spacing(1)
             .width(Length::Fill),
@@ -234,7 +235,7 @@ fn view_installed_row<'a>(app: &'a App, inst: &'a InstalledApp, p: Palette) -> E
                 .width(Length::Fixed(86.0))
                 .align_x(Horizontal::Right),
             text(if inst.install_date.is_empty() {
-                "—"
+                "-"
             } else {
                 &inst.install_date
             })
@@ -263,9 +264,7 @@ fn view_installed_row<'a>(app: &'a App, inst: &'a InstalledApp, p: Palette) -> E
         selected,
         Message::HoverEnter(hkey.clone()),
         Message::HoverExit(hkey),
-        row![row_btn, details_btn]
-            .align_y(Vertical::Center)
-            .into(),
+        row![row_btn, details_btn].align_y(Vertical::Center).into(),
     )
 }
 
@@ -295,7 +294,7 @@ fn view_trace_review<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 selected_count,
                 format_bytes(selected_bytes)
             ),
-            Some(icons::trash(13.0, p.danger).into()),
+            None,
             if selected_count > 0 && !app.traces_scanning {
                 Some(Message::DeleteSelectedTraces)
             } else {
@@ -377,7 +376,7 @@ fn view_trace_review<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     if app.traces_scanning {
         body = body.push(empty_state(
             p,
-            motion::spinner(app.motion.spinner_phase, 22.0, p.accent, p.hairline),
+            motion::spinner(app.motion.spinner_phase, 22.0, p.text_primary, p.hairline),
             s.scanning,
             "Scanning filesystem, Registry, shortcuts, tasks & services",
         ));
@@ -399,12 +398,13 @@ fn view_trace_review<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                     TraceKind::Directory => (icons::folder(14.0, p.accent).into(), "Folder"),
                     TraceKind::File => (icons::hard_drive(14.0, p.text_secondary).into(), "File"),
                     TraceKind::RegistryKey => (icons::key(14.0, p.warning).into(), "Registry"),
+                    TraceKind::RegistryValue => (icons::key(14.0, p.warning).into(), "Reg value"),
                     TraceKind::Shortcut => (icons::link(14.0, p.text_secondary).into(), "Shortcut"),
                     TraceKind::ScheduledTask => (icons::clock(14.0, p.warning).into(), "Task"),
                     TraceKind::Service => (icons::cpu(14.0, p.danger).into(), "Service"),
                 };
                 let display_path = if let Some(root) = trace.reg_root {
-                    format!("{}\\{}", root.as_str(), trace.path)
+                    format!("{}\\{}", root.as_str(), trace.path.replace('\u{1}', " :: "))
                 } else {
                     trace.path.clone()
                 };
@@ -415,7 +415,7 @@ fn view_trace_review<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 let sz = if trace.size_bytes > 0 {
                     format_bytes(trace.size_bytes)
                 } else {
-                    "—".into()
+                    "-".into()
                 };
 
                 let btn = button(

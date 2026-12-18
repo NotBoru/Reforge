@@ -8,7 +8,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{Semaphore, mpsc};
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone)]
@@ -192,7 +192,7 @@ pub fn extract_native_icon(path: &Path, index: i32) -> Option<RgbaIcon> {
 
     unsafe {
         use windows_sys::Win32::UI::Shell::{
-            ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+            ExtractIconExW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 
@@ -237,8 +237,8 @@ unsafe fn hicon_to_rgba(
     hicon: windows_sys::Win32::UI::WindowsAndMessaging::HICON,
 ) -> Option<RgbaIcon> {
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
 
@@ -342,8 +342,8 @@ unsafe fn apply_mono_mask(
     pixels: &mut [u8],
 ) {
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, GetDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        DIB_RGB_COLORS,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        GetDIBits,
     };
 
     unsafe {
@@ -511,10 +511,9 @@ fn resolve_installed_icon(
             }
         }
         // Prefix match (e.g. "7zip2602x64edition" starts with "7zip" -> "7zipfilemanager")
-        if let Some((_, lnk)) = shortcuts
-            .iter()
-            .find(|(k, _)| k.len() >= 4 && (app_key.starts_with(k.as_str()) || k.starts_with(&app_key)))
-        {
+        if let Some((_, lnk)) = shortcuts.iter().find(|(k, _)| {
+            k.len() >= 4 && (app_key.starts_with(k.as_str()) || k.starts_with(&app_key))
+        }) {
             if let Some(ic) = extract_native_icon(lnk, 0) {
                 return Some(ic);
             }
@@ -681,9 +680,7 @@ struct IconDbEntry {
 
 /// Downloads and 7-day caches the open-source 5,960+ WinGet package icon URL database (<20 ms warm load).
 pub async fn load_icon_url_db() -> HashMap<String, String> {
-    let cache_path = std::env::temp_dir()
-        .join("Reforge")
-        .join("icon_db_v1.json");
+    let cache_path = std::env::temp_dir().join("Reforge").join("icon_db_v1.json");
 
     let raw_json = if let Ok(meta) = tokio::fs::metadata(&cache_path).await {
         if let Ok(modified) = meta.modified() {

@@ -68,9 +68,9 @@ impl ThemeMode {
 
     pub fn titlebar_rgb(self) -> (u8, u8, u8) {
         match self {
-            ThemeMode::Dark => (16, 16, 16),          // Vesper #101010
-            ThemeMode::GeminiDark => (19, 19, 20),    // Gemini LegacyDark #131314
-            ThemeMode::Light => (243, 243, 241),      // Vesper Light #F3F3F1
+            ThemeMode::Dark => (16, 16, 16),       // Vesper #101010
+            ThemeMode::GeminiDark => (19, 19, 20), // Gemini LegacyDark #131314
+            ThemeMode::Light => (243, 243, 241),   // Vesper Light #F3F3F1
             ThemeMode::System => {
                 if is_system_dark_mode() {
                     (16, 16, 16)
@@ -127,55 +127,55 @@ const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
 /// Iconic Vesper Dark — deep matte `#101010` obsidian, warm peach `#FFC799`, soft mint `#99FFE4`.
 pub const VESPER_DARK: Palette = Palette {
     is_dark: true,
-    bg_canvas: rgb(16, 16, 16),              // #101010
-    bg_sidebar: rgb(20, 20, 20),             // #141414
-    bg_group: rgb(23, 23, 23),               // #171717
-    bg_elevated: rgb(28, 28, 28),            // #1C1C1C
-    bg_hover: rgb(27, 27, 27),               // #1B1B1B
-    bg_active: rgb(34, 34, 34),              // #222222
-    bg_selected: rgb(30, 26, 23),            // warm subtle Vesper tint
+    bg_canvas: rgb(16, 16, 16),   // #101010
+    bg_sidebar: rgb(20, 20, 20),  // #141414
+    bg_group: rgb(23, 23, 23),    // #171717
+    bg_elevated: rgb(28, 28, 28), // #1C1C1C
+    bg_hover: rgb(27, 27, 27),    // #1B1B1B
+    bg_active: rgb(34, 34, 34),   // #222222
+    bg_selected: rgb(30, 26, 23), // warm subtle Vesper tint
     bg_selected_border: rgba(255, 199, 153, 0.28),
-    bg_input: rgb(21, 21, 21),               // #151515
+    bg_input: rgb(21, 21, 21), // #151515
     bg_segmented: rgb(20, 20, 20),
     scrim: rgba(0, 0, 0, 0.62),
-    hairline: rgb(29, 29, 29),               // #1D1D1D
-    border: rgb(37, 37, 37),                 // #252525
-    text_primary: rgb(245, 245, 245),        // #F5F5F5
-    text_secondary: rgb(160, 160, 160),      // #A0A0A0
-    text_muted: rgb(102, 102, 102),          // #666666
-    accent: rgb(255, 199, 153),              // #FFC799 — Vesper Peach
-    accent_hover: rgb(255, 214, 179),        // #FFD6B3
-    accent_fg: rgb(16, 16, 16),              // crisp matte ink on peach
+    hairline: rgb(29, 29, 29),          // #1D1D1D
+    border: rgb(37, 37, 37),            // #252525
+    text_primary: rgb(245, 245, 245),   // #F5F5F5
+    text_secondary: rgb(160, 160, 160), // #A0A0A0
+    text_muted: rgb(102, 102, 102),     // #666666
+    accent: rgb(255, 199, 153),         // #FFC799 — Vesper Peach
+    accent_hover: rgb(255, 214, 179),   // #FFD6B3
+    accent_fg: rgb(16, 16, 16),         // crisp matte ink on peach
     accent_soft: rgba(255, 199, 153, 0.12),
-    success: rgb(153, 255, 228),             // #99FFE4 — Vesper Mint
+    success: rgb(153, 255, 228), // #99FFE4 — Vesper Mint
     success_soft: rgba(153, 255, 228, 0.10),
-    warning: rgb(255, 199, 153),             // #FFC799
+    warning: rgb(255, 199, 153), // #FFC799
     warning_soft: rgba(255, 199, 153, 0.12),
-    danger: rgb(255, 128, 128),              // #FF8080 — Vesper Coral Red
-    danger_solid: rgb(217, 78, 78),          // #D94E4E
+    danger: rgb(255, 128, 128),     // #FF8080 — Vesper Coral Red
+    danger_solid: rgb(217, 78, 78), // #D94E4E
     danger_soft: rgba(255, 128, 128, 0.12),
 };
 
 /// Vesper Light — warm alabaster paper, deep charcoal ink, refined terracotta-amber accent.
 pub const VESPER_LIGHT: Palette = Palette {
     is_dark: false,
-    bg_canvas: rgb(250, 250, 249),           // #FAFAF9
-    bg_sidebar: rgb(243, 243, 241),          // #F3F3F1
-    bg_group: rgb(255, 255, 255),            // #FFFFFF
+    bg_canvas: rgb(250, 250, 249),  // #FAFAF9
+    bg_sidebar: rgb(243, 243, 241), // #F3F3F1
+    bg_group: rgb(255, 255, 255),   // #FFFFFF
     bg_elevated: rgb(255, 255, 255),
-    bg_hover: rgb(241, 240, 237),            // #F1F0ED
+    bg_hover: rgb(241, 240, 237), // #F1F0ED
     bg_active: rgb(233, 232, 228),
-    bg_selected: rgb(253, 246, 239),         // soft warm paper selection
+    bg_selected: rgb(253, 246, 239), // soft warm paper selection
     bg_selected_border: rgba(196, 104, 43, 0.30),
     bg_input: rgb(242, 241, 238),
     bg_segmented: rgb(236, 235, 232),
     scrim: rgba(16, 16, 16, 0.36),
     hairline: rgb(235, 234, 231),
     border: rgb(224, 223, 219),
-    text_primary: rgb(20, 20, 20),           // #141414
+    text_primary: rgb(20, 20, 20), // #141414
     text_secondary: rgb(98, 98, 96),
     text_muted: rgb(146, 146, 142),
-    accent: rgb(196, 104, 43),               // #C4682B — Warm Vesper Terracotta
+    accent: rgb(196, 104, 43), // #C4682B — Warm Vesper Terracotta
     accent_hover: rgb(173, 88, 32),
     accent_fg: Color::WHITE,
     accent_soft: rgba(196, 104, 43, 0.10),
@@ -191,32 +191,32 @@ pub const VESPER_LIGHT: Palette = Palette {
 /// Classic Google Gemini `LegacyDark` — deep graphite `#131314`, `#1E1F20` surfaces, `#A8C7FA` periwinkle blue accent.
 pub const GEMINI_LEGACY_DARK: Palette = Palette {
     is_dark: true,
-    bg_canvas: rgb(19, 19, 20),              // #131314
-    bg_sidebar: rgb(30, 31, 32),             // #1E1F20
-    bg_group: rgb(30, 31, 32),               // #1E1F20
-    bg_elevated: rgb(40, 42, 44),            // #282A2C
-    bg_hover: rgb(40, 42, 44),               // #282A2C
-    bg_active: rgb(51, 53, 55),              // #333537
-    bg_selected: rgb(27, 39, 54),            // subtle Gemini blue-tinted selection
+    bg_canvas: rgb(19, 19, 20),   // #131314
+    bg_sidebar: rgb(30, 31, 32),  // #1E1F20
+    bg_group: rgb(30, 31, 32),    // #1E1F20
+    bg_elevated: rgb(40, 42, 44), // #282A2C
+    bg_hover: rgb(40, 42, 44),    // #282A2C
+    bg_active: rgb(51, 53, 55),   // #333537
+    bg_selected: rgb(27, 39, 54), // subtle Gemini blue-tinted selection
     bg_selected_border: rgba(168, 199, 250, 0.34),
-    bg_input: rgb(30, 31, 32),               // #1E1F20
+    bg_input: rgb(30, 31, 32), // #1E1F20
     bg_segmented: rgb(30, 31, 32),
     scrim: rgba(0, 0, 0, 0.62),
-    hairline: rgb(42, 43, 46),               // #2A2B2E
-    border: rgb(55, 57, 59),                 // #37393B
-    text_primary: rgb(227, 227, 227),        // #E3E3E3
-    text_secondary: rgb(196, 199, 197),      // #C4C7C5
-    text_muted: rgb(142, 145, 143),          // #8E918F
-    accent: rgb(168, 199, 250),              // #A8C7FA — Gemini Periwinkle Blue
-    accent_hover: rgb(194, 217, 255),        // #C2D9FF
-    accent_fg: rgb(6, 46, 111),              // #062E6F — Material 3 onPrimary
+    hairline: rgb(42, 43, 46),          // #2A2B2E
+    border: rgb(55, 57, 59),            // #37393B
+    text_primary: rgb(227, 227, 227),   // #E3E3E3
+    text_secondary: rgb(196, 199, 197), // #C4C7C5
+    text_muted: rgb(142, 145, 143),     // #8E918F
+    accent: rgb(168, 199, 250),         // #A8C7FA — Gemini Periwinkle Blue
+    accent_hover: rgb(194, 217, 255),   // #C2D9FF
+    accent_fg: rgb(6, 46, 111),         // #062E6F — Material 3 onPrimary
     accent_soft: rgba(168, 199, 250, 0.14),
-    success: rgb(129, 201, 149),             // #81C995
+    success: rgb(129, 201, 149), // #81C995
     success_soft: rgba(129, 201, 149, 0.12),
-    warning: rgb(253, 214, 99),              // #FDD663
+    warning: rgb(253, 214, 99), // #FDD663
     warning_soft: rgba(253, 214, 99, 0.12),
-    danger: rgb(242, 139, 130),              // #F28B82
-    danger_solid: rgb(217, 48, 37),          // #D93025
+    danger: rgb(242, 139, 130),     // #F28B82
+    danger_solid: rgb(217, 48, 37), // #D93025
     danger_soft: rgba(242, 139, 130, 0.12),
 };
 
@@ -296,7 +296,11 @@ pub fn theme_card_style(
     }
 }
 
-pub fn swatch_box_style(bg: Color, border_col: Color, radius: f32) -> impl Fn(&Theme) -> container::Style {
+pub fn swatch_box_style(
+    bg: Color,
+    border_col: Color,
+    radius: f32,
+) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(bg)),
         border: Border {
@@ -506,12 +510,26 @@ pub fn toast_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
         border: Border {
             color: p.border,
             width: 1.0,
-            radius: Radius::from(9.0),
+            radius: Radius::from(12.0),
         },
         shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, if p.is_dark { 0.50 } else { 0.14 }),
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 22.0,
+            color: Color::from_rgba(0.0, 0.0, 0.0, if p.is_dark { 0.60 } else { 0.16 }),
+            offset: Vector::new(0.0, 10.0),
+            blur_radius: 30.0,
+        },
+        ..Default::default()
+    }
+}
+
+pub fn toast_icon_style(accent: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(
+            accent.r, accent.g, accent.b, 0.16,
+        ))),
+        border: Border {
+            color: Color::from_rgba(accent.r, accent.g, accent.b, 0.28),
+            width: 1.0,
+            radius: Radius::from(8.0),
         },
         ..Default::default()
     }
@@ -773,7 +791,11 @@ pub fn toggler_style(p: Palette) -> impl Fn(&Theme, toggler::Status) -> toggler:
             background: Background::Color(if is_toggled { p.accent } else { p.border }),
             background_border_width: 0.0,
             background_border_color: Color::TRANSPARENT,
-            foreground: Background::Color(if is_toggled { p.accent_fg } else { p.text_secondary }),
+            foreground: Background::Color(if is_toggled {
+                p.accent_fg
+            } else {
+                p.text_secondary
+            }),
             foreground_border_width: 0.0,
             foreground_border_color: Color::TRANSPARENT,
             text_color: Some(p.text_primary),

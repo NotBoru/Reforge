@@ -1,15 +1,15 @@
 use crate::app::{App, Message};
 use crate::core::cleaner::CleanCategoryId;
 use crate::core::winapi::format_bytes;
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::ui::components::{
     checkbox_box, clean_list, h_divider, hover_row, page_header, primary_button, secondary_button,
 };
 use crate::ui::icons;
 use crate::ui::motion::{self, StorageSegment};
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette};
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, column, container, row, scrollable, text, Space};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Color, Element, Length, Padding};
 
 fn category_color(id: CleanCategoryId, p: Palette) -> Color {
@@ -22,6 +22,7 @@ fn category_color(id: CleanCategoryId, p: Palette) -> Color {
         CleanCategoryId::WindowsUpdateCache => Color::from_rgb(0.85, 0.72, 0.50),
         CleanCategoryId::AppCaches => Color::from_rgb(0.62, 0.78, 0.85),
         CleanCategoryId::ExplorerCaches => Color::from_rgb(0.82, 0.64, 0.56),
+        CleanCategoryId::ErrorReports => Color::from_rgb(0.93, 0.55, 0.62),
         CleanCategoryId::RecycleBin => Color::from_rgb(0.56, 0.56, 0.58),
         CleanCategoryId::PrefetchAndDns => Color::from_rgb(0.74, 0.64, 0.78),
     }
@@ -51,11 +52,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 Some(motion::spinner(
                     app.motion.spinner_phase,
                     13.0,
-                    p.accent,
+                    p.text_muted,
                     p.hairline,
                 ))
             } else {
-                Some(icons::refresh(13.0, p.text_secondary).into())
+                None
             },
             if app.cleaner_scanning || app.cleaner_cleaning {
                 None
@@ -74,17 +75,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 Some(motion::spinner(
                     app.motion.spinner_phase,
                     13.0,
-                    p.accent_fg,
+                    p.text_muted,
                     p.hairline,
                 ))
             } else {
-                Some(
-                    icons::cleaner(
-                        13.0,
-                        if can_clean { p.accent_fg } else { p.text_muted },
-                    )
-                    .into(),
-                )
+                None
             },
             if can_clean {
                 Some(Message::CleanSelectedJunk)
@@ -117,17 +112,14 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                     .color(p.text_primary),
                 text(format!(
                     "{}  ·  {} {}  ·  {} ms",
-                    s.reclaimable,
-                    app.clean_scan.total_files,
-                    s.files,
-                    app.clean_scan.elapsed_ms
+                    s.reclaimable, app.clean_scan.total_files, s.files, app.clean_scan.elapsed_ms
                 ))
                 .font(FONT_REGULAR)
                 .size(12.5)
                 .color(p.text_secondary),
                 Space::new().width(Length::Fill),
                 if app.cleaner_scanning {
-                    motion::spinner(app.motion.spinner_phase, 15.0, p.accent, p.hairline)
+                    motion::spinner(app.motion.spinner_phase, 15.0, p.text_secondary, p.hairline)
                 } else {
                     Space::new().into()
                 },
@@ -183,10 +175,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                     .width(Length::Fixed(8.0))
                     .height(Length::Fixed(8.0))
                     .style(theme::dot_style(dot_color)),
-                text(name)
-                    .font(FONT_MEDIUM)
-                    .size(13)
-                    .color(p.text_primary),
+                text(name).font(FONT_MEDIUM).size(13).color(p.text_primary),
             ]
             .spacing(8)
             .align_y(Vertical::Center);

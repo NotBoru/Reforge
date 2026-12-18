@@ -5,8 +5,14 @@ fn main() {
     {
         let mut res = winresource::WindowsResource::new();
         res.set("ProductName", "Reforge");
-        res.set("FileDescription", "Reforge — Portable Windows Post-Format Toolkit");
-        res.set("LegalCopyright", "Copyright (c) 2026 Reforge Contributors (MIT)");
+        res.set(
+            "FileDescription",
+            "Reforge — Portable Windows Post-Format Toolkit",
+        );
+        res.set(
+            "LegalCopyright",
+            "Copyright (c) 2026 Reforge Contributors (MIT)",
+        );
         if std::path::Path::new("assets/reforge.ico").exists() {
             res.set_icon("assets/reforge.ico");
         }

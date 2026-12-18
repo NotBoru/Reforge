@@ -131,9 +131,12 @@ impl MotionState {
                 }
             }
         }
-        self.hovers.retain(|_, &mut (val, target)| target || val > 0.005);
+        self.hovers
+            .retain(|_, &mut (val, target)| target || val > 0.005);
 
-        let secs = now.saturating_duration_since(self.spinner_origin).as_secs_f32();
+        let secs = now
+            .saturating_duration_since(self.spinner_origin)
+            .as_secs_f32();
         self.spinner_phase = (secs * 1.25) % 1.0;
     }
 

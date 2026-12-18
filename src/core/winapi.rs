@@ -3,8 +3,8 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::process::Command as StdCommand;
 use tokio::process::Command as TokioCommand;
-use winreg::enums::*;
 use winreg::RegKey;
+use winreg::enums::*;
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -41,7 +41,7 @@ pub fn hidden_tokio_cmd(program: &str) -> TokioCommand {
 pub fn is_elevated() -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{
-        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -91,11 +91,52 @@ pub fn relaunch_as_admin() -> Result<(), String> {
     }
 }
 
+/// Runs a full command line elevated through `cmd.exe /C`, waits, returns the exit code.
+pub fn run_cmdline_elevated_wait(cmdline: &str) -> Result<u32, String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, INFINITE, WaitForSingleObject,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb = to_wide("runas");
+    let file = to_wide("cmd.exe");
+    let params = to_wide(&format!("/C {cmdline}"));
+
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = params.as_ptr();
+    info.nShow = SW_SHOWNORMAL;
+
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok == 0 {
+        return Err("UAC cancelled or elevated launch failed".to_string());
+    }
+    if info.hProcess.is_null() {
+        return Ok(0);
+    }
+    unsafe {
+        WaitForSingleObject(info.hProcess, INFINITE);
+    }
+    let mut code: u32 = 0;
+    unsafe {
+        GetExitCodeProcess(info.hProcess, &mut code);
+        CloseHandle(info.hProcess);
+    }
+    Ok(code)
+}
+
 pub fn is_system_dark_mode() -> bool {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    if let Ok(key) = hkcu.open_subkey(
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-    ) {
+    if let Ok(key) =
+        hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+    {
         if let Ok(val) = key.get_value::<u32, _>("AppsUseLightTheme") {
             return val == 0;
         }
@@ -111,12 +152,12 @@ pub fn detect_os_language_is_pt() -> bool {
 }
 
 pub fn hide_main_window() {
-    use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SW_HIDE,
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE, ShowWindow,
     };
+    use windows_sys::core::BOOL;
 
     unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         unsafe {
@@ -140,7 +181,7 @@ pub fn hide_main_window() {
 /// Returns `true` when the user has disabled OS animations (reduced motion).
 pub fn is_reduced_motion_enabled() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
     let mut animations_enabled: i32 = 1;
     let ok = unsafe {
@@ -156,11 +197,11 @@ pub fn is_reduced_motion_enabled() -> bool {
 
 /// Verifies a Windows executable or MSI Authenticode digital signature using native WinVerifyTrust.
 pub fn verify_authenticode_signature(path: &std::path::Path) -> bool {
-    use windows_sys::core::GUID;
     use windows_sys::Win32::Security::WinTrust::{
-        WinVerifyTrust, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE,
-        WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+        WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE, WTD_REVOKE_NONE,
+        WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WinVerifyTrust,
     };
+    use windows_sys::core::GUID;
 
     // WINTRUST_ACTION_GENERIC_VERIFY_V2 = {00AAC56B-CD44-11d0-8CC2-00C04FC295EE}
     let mut action_guid = GUID {
@@ -210,15 +251,15 @@ pub fn verify_authenticode_signature(path: &std::path::Path) -> bool {
 
 pub fn apply_dwm_titlebar_theme(dark: bool, rgb: (u8, u8, u8)) {
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetClassLongPtrW,
-        GCLP_HBRBACKGROUND,
+        EnumWindows, GCLP_HBRBACKGROUND, GetWindowThreadProcessId, IsWindowVisible,
+        SetClassLongPtrW,
     };
+    use windows_sys::core::BOOL;
 
     static BG_BRUSH: AtomicIsize = AtomicIsize::new(0);
 
@@ -278,7 +319,7 @@ pub fn apply_dwm_titlebar_theme(dark: bool, rgb: (u8, u8, u8)) {
 }
 
 pub fn query_recycle_bin() -> (u64, u64) {
-    use windows_sys::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
+    use windows_sys::Win32::UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW};
 
     unsafe {
         let mut info = SHQUERYRBINFO {
@@ -296,7 +337,7 @@ pub fn query_recycle_bin() -> (u64, u64) {
 
 pub fn empty_recycle_bin() -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::{
-        SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+        SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW,
     };
 
     let hr = unsafe {
@@ -328,7 +369,9 @@ pub fn flush_dns_cache() -> Result<(), String> {
 
 pub async fn create_restore_point(label: &str) -> Result<String, String> {
     if !is_elevated() {
-        return Err("Administrator privileges are required to create a System Restore Point.".into());
+        return Err(
+            "Administrator privileges are required to create a System Restore Point.".into(),
+        );
     }
     let safe_label = label.replace('\'', "");
     let script = format!(
@@ -336,7 +379,13 @@ pub async fn create_restore_point(label: &str) -> Result<String, String> {
          Checkpoint-Computer -Description '{safe_label}' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop"
     );
     let output = hidden_tokio_cmd("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
         .output()
         .await
         .map_err(|e| e.to_string())?;
@@ -350,7 +399,11 @@ pub async fn create_restore_point(label: &str) -> Result<String, String> {
         } else if stderr.is_empty() {
             Err("Failed to create System Restore Point.".into())
         } else {
-            Err(stderr.lines().next().unwrap_or("Restore point error").to_string())
+            Err(stderr
+                .lines()
+                .next()
+                .unwrap_or("Restore point error")
+                .to_string())
         }
     }
 }
@@ -385,7 +438,9 @@ pub fn collect_system_info() -> SystemInfo {
     let (os_name, os_build) = hklm
         .open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
         .map(|k| {
-            let prod: String = k.get_value("ProductName").unwrap_or_else(|_| "Windows".into());
+            let prod: String = k
+                .get_value("ProductName")
+                .unwrap_or_else(|_| "Windows".into());
             let build: String = k.get_value("CurrentBuild").unwrap_or_default();
             let ubr: u32 = k.get_value("UBR").unwrap_or(0);
             let build_num: u32 = build.parse().unwrap_or(0);
@@ -440,13 +495,14 @@ pub fn collect_system_info() -> SystemInfo {
         );
     }
 
-    let (winget_available, winget_version) = match hidden_std_cmd("winget").arg("--version").output() {
-        Ok(out) if out.status.success() => {
-            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            (true, v)
-        }
-        _ => (false, String::new()),
-    };
+    let (winget_available, winget_version) =
+        match hidden_std_cmd("winget").arg("--version").output() {
+            Ok(out) if out.status.success() => {
+                let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                (true, v)
+            }
+            _ => (false, String::new()),
+        };
 
     SystemInfo {
         os_name,

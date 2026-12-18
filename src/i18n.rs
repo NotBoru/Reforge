@@ -33,6 +33,7 @@ pub struct Strings {
     pub tab_debloater: &'static str,
     pub tab_startup: &'static str,
     pub tab_tweaks: &'static str,
+    pub tab_specs: &'static str,
     pub tab_settings: &'static str,
 
     pub admin_active: &'static str,
@@ -176,8 +177,8 @@ pub fn tr(lang: Lang) -> &'static Strings {
 }
 
 static EN: Strings = Strings {
-    nav_apps: "APPS",
-    nav_system: "SYSTEM",
+    nav_apps: "Apps",
+    nav_system: "System",
     tab_installer: "Installer",
     tab_updater: "Updater",
     tab_uninstaller: "Uninstaller",
@@ -185,6 +186,7 @@ static EN: Strings = Strings {
     tab_debloater: "Debloater",
     tab_startup: "Startup",
     tab_tweaks: "Optimizations",
+    tab_specs: "Specs",
     tab_settings: "Settings",
 
     admin_active: "Admin",
@@ -321,8 +323,8 @@ static EN: Strings = Strings {
 };
 
 static PT: Strings = Strings {
-    nav_apps: "APPS",
-    nav_system: "SISTEMA",
+    nav_apps: "Apps",
+    nav_system: "Sistema",
     tab_installer: "Instalador",
     tab_updater: "Atualizador",
     tab_uninstaller: "Desinstalador",
@@ -330,6 +332,7 @@ static PT: Strings = Strings {
     tab_debloater: "Debloater",
     tab_startup: "Inicialização",
     tab_tweaks: "Otimizações",
+    tab_specs: "Desempenho",
     tab_settings: "Ajustes",
 
     admin_active: "Admin",

@@ -4,6 +4,7 @@ pub mod installer;
 pub mod modals;
 pub mod settings;
 pub mod sidebar;
+pub mod specs;
 pub mod startup;
 pub mod tweaks;
 pub mod uninstaller;

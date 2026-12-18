@@ -5,7 +5,7 @@ use crate::ui::components::{
     secondary_button,
 };
 use crate::ui::icons;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette};
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, row, scrollable, text, toggler};
 use iced::{Element, Length, Padding};
@@ -16,7 +16,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     let actions = secondary_button(
         p,
         s.refresh.into(),
-        Some(icons::refresh(13.0, p.text_secondary).into()),
+        None,
         Some(Message::RefreshStartupItems),
     );
 
@@ -89,10 +89,12 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 let hkey = format!("st_{}", item.id);
                 let ht = app.motion.hover_level(&hkey);
 
-                let mut name_row = row![text(&item.name)
-                    .font(FONT_SEMIBOLD)
-                    .size(13)
-                    .color(p.text_primary)]
+                let mut name_row = row![
+                    text(&item.name)
+                        .font(FONT_SEMIBOLD)
+                        .size(13)
+                        .color(p.text_primary)
+                ]
                 .spacing(6)
                 .align_y(Vertical::Center);
                 if item.source.needs_admin() && !app.sys_info.is_admin {

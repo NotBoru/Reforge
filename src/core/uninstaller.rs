@@ -1,5 +1,5 @@
 use crate::core::app_icons::parse_icon_spec;
-use crate::core::winapi::hidden_tokio_cmd;
+use crate::core::winapi::{self, hidden_tokio_cmd};
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use walkdir::WalkDir;
 use winreg::enums::*;
-use winreg::{RegKey, HKEY};
+use winreg::{HKEY, RegKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegRoot {
@@ -89,6 +89,7 @@ pub enum TraceKind {
     Directory,
     File,
     RegistryKey,
+    RegistryValue,
     Shortcut,
     ScheduledTask,
     Service,
@@ -281,12 +282,12 @@ fn is_critical_system_process(exe_name_lower: &str, image_path_lower: &str) -> b
 pub fn find_verified_app_processes(app: &InstalledApp) -> Vec<AppProcess> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
     };
 
     let mut verified_prefixes: Vec<String> = Vec::new();
@@ -404,11 +405,11 @@ fn is_pid_running(pid: u32) -> bool {
 }
 
 fn request_graceful_window_close(pids: &[u32]) {
-    use windows_sys::core::BOOL;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
     };
+    use windows_sys::core::BOOL;
 
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         unsafe {
@@ -430,7 +431,7 @@ fn request_graceful_window_close(pids: &[u32]) {
 
 fn terminate_verified_pids(pids: &[u32]) {
     use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 
     for &pid in pids {
         unsafe {
@@ -470,45 +471,102 @@ async fn shutdown_app_processes(procs: &[AppProcess], force_if_hung: bool) {
 
 fn uninstall_key_still_exists(app: &InstalledApp) -> bool {
     let hive = RegKey::predef(app.reg_root.hkey());
-    hive.open_subkey_with_flags(&app.reg_subkey, KEY_READ).is_ok()
+    hive.open_subkey_with_flags(&app.reg_subkey, KEY_READ)
+        .is_ok()
 }
 
 /// Runs the native uninstaller and returns `(exit_code, reboot_required)`.
+///
+/// Tries the quiet command first, then the visible one, then an elevated run
+/// when Windows refused the operation for lack of rights (5, 740, 1603).
 async fn execute_uninstall_command(
     app: &InstalledApp,
     prefer_quiet: bool,
 ) -> Result<(i32, bool), String> {
-    let cmdline = if prefer_quiet && !app.quiet_uninstall_string.is_empty() {
-        app.quiet_uninstall_string.clone()
-    } else if prefer_quiet && app.is_msi {
-        let mut s = app.uninstall_string.replace("/I", "/X").replace("/i", "/X");
-        if !s.to_lowercase().contains("/q") {
-            s.push_str(" /qn /norestart");
-        }
-        s
-    } else {
-        app.uninstall_string.clone()
-    };
-
-    if cmdline.trim().is_empty() {
+    if app.uninstall_string.trim().is_empty() && app.quiet_uninstall_string.trim().is_empty() {
         return Err("No uninstall command registered for this application.".into());
     }
 
-    let mut cmd = hidden_tokio_cmd("cmd");
-    cmd.raw_arg("/C");
-    cmd.raw_arg(&cmdline);
-    let status = cmd
-        .status()
-        .await
-        .map_err(|e| format!("Failed to launch uninstaller: {e}"))?;
-
-    let code = status.code().unwrap_or(-1);
-    let reboot = code == 3010 || code == 1641;
-    if status.success() || reboot || code == 1605 {
-        Ok((code, reboot))
-    } else {
-        Err(format!("Uninstaller exited with code {code}"))
+    let mut candidates: Vec<String> = Vec::new();
+    if prefer_quiet && !app.quiet_uninstall_string.trim().is_empty() {
+        candidates.push(app.quiet_uninstall_string.trim().to_string());
     }
+    if !app.uninstall_string.trim().is_empty() {
+        let visible = if prefer_quiet && app.is_msi {
+            let mut s = app.uninstall_string.replace("/I", "/X").replace("/i", "/X");
+            if !s.to_lowercase().contains("/q") {
+                s.push_str(" /qn /norestart");
+            }
+            s
+        } else {
+            app.uninstall_string.trim().to_string()
+        };
+        if !candidates.contains(&visible) {
+            candidates.push(visible);
+        }
+    }
+    if app.is_msi && !app.uninstall_string.trim().is_empty() {
+        let plain = app.uninstall_string.trim().to_string();
+        if !candidates.contains(&plain) {
+            candidates.push(plain);
+        }
+    }
+
+    let mut last_err = String::from("Uninstall command failed.");
+    for cmdline in candidates {
+        let mut cmd = hidden_tokio_cmd("cmd");
+        cmd.raw_arg("/C");
+        cmd.raw_arg(&cmdline);
+        match cmd.status().await {
+            Ok(status) => {
+                let code = status.code().unwrap_or(-1);
+                if uninstall_exit_ok(code) {
+                    return Ok((code, code == 3010 || code == 1641));
+                }
+                last_err = if code == 0 {
+                    "Uninstaller returned success but left files behind.".to_string()
+                } else {
+                    format!("Uninstaller exited with code {code}")
+                };
+                if needs_elevation(code) && !winapi::is_elevated() {
+                    let elevated_cmd = cmdline.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        winapi::run_cmdline_elevated_wait(&elevated_cmd)
+                    })
+                    .await
+                    {
+                        Ok(Ok(elevated)) if uninstall_exit_ok(elevated as i32) => {
+                            let c = elevated as i32;
+                            return Ok((c, c == 3010 || c == 1641));
+                        }
+                        Ok(Ok(elevated)) => {
+                            last_err = format!("Uninstaller exited with code {elevated}");
+                        }
+                        Ok(Err(e)) => {
+                            last_err = e;
+                        }
+                        Err(e) => {
+                            last_err = e.to_string();
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                last_err = format!("Failed to launch uninstaller: {e}");
+            }
+        }
+    }
+
+    Err(last_err)
+}
+
+fn uninstall_exit_ok(code: i32) -> bool {
+    // success, reboot required, unknown product, already uninstalled
+    matches!(code, 0 | 3010 | 1641 | 1605 | 1614)
+}
+
+fn needs_elevation(code: i32) -> bool {
+    matches!(code, 5 | 740 | 1223 | 1603)
 }
 
 /// Full verified uninstall lifecycle for one or multiple selected applications.
@@ -530,9 +588,10 @@ pub async fn run_bulk_uninstall_lifecycle(
         // 1. Identify & close genuinely associated processes gracefully
         if opts.close_processes {
             let app_clone = app.clone();
-            let procs = tokio::task::spawn_blocking(move || find_verified_app_processes(&app_clone))
-                .await
-                .unwrap_or_default();
+            let procs =
+                tokio::task::spawn_blocking(move || find_verified_app_processes(&app_clone))
+                    .await
+                    .unwrap_or_default();
             if !procs.is_empty() {
                 let _ = tx.send(UninstallProgressEvent {
                     app_id: app.id.clone(),
@@ -687,7 +746,11 @@ fn strip_version_suffix(name: &str) -> String {
     let mut kept = Vec::new();
     for p in parts {
         let lower = p.to_lowercase();
-        let is_ver = p.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        let is_ver = p
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
             && (p.contains('.') || p.len() <= 5);
         let is_arch = matches!(
             lower.as_str(),
@@ -737,6 +800,17 @@ fn build_search_tokens(app: &InstalledApp) -> Vec<String> {
         if is_safe_match_token(&compact) && !tokens.contains(&compact) {
             tokens.push(compact);
         }
+    }
+
+    // Publisher is a strong signal for leftover vendor folders and registry keys.
+    let publisher_word = app
+        .publisher
+        .split_whitespace()
+        .next()
+        .map(normalize_token)
+        .unwrap_or_default();
+    if is_safe_match_token(&publisher_word) && !tokens.contains(&publisher_word) {
+        tokens.push(publisher_word);
     }
 
     if !app.install_location.is_empty() {
@@ -803,8 +877,16 @@ pub fn deep_scan_traces_multi(apps: &[InstalledApp]) -> Vec<AppTrace> {
         }
     }
     all.sort_by(|a, b| {
-        let ca = if a.confidence == TraceConfidence::High { 0 } else { 1 };
-        let cb = if b.confidence == TraceConfidence::High { 0 } else { 1 };
+        let ca = if a.confidence == TraceConfidence::High {
+            0
+        } else {
+            1
+        };
+        let cb = if b.confidence == TraceConfidence::High {
+            0
+        } else {
+            1
+        };
         ca.cmp(&cb).then_with(|| b.size_bytes.cmp(&a.size_bytes))
     });
     for (idx, t) in all.iter_mut().enumerate() {
@@ -844,6 +926,8 @@ pub fn deep_scan_traces(app: &InstalledApp) -> Vec<AppTrace> {
     if let Ok(v) = std::env::var("LOCALAPPDATA") {
         let p = PathBuf::from(&v);
         scan_roots.push((p.join("Programs"), 2));
+        scan_roots.push((p.join("Packages"), 1));
+        scan_roots.push((p.join("Temp"), 1));
         scan_roots.push((p, 2));
     }
     if let Ok(v) = std::env::var("PROGRAMDATA") {
@@ -851,6 +935,7 @@ pub fn deep_scan_traces(app: &InstalledApp) -> Vec<AppTrace> {
     }
     scan_roots.push((PathBuf::from(r"C:\Program Files"), 2));
     scan_roots.push((PathBuf::from(r"C:\Program Files (x86)"), 2));
+    scan_roots.push((PathBuf::from(r"C:\Program Files\WindowsApps"), 1));
 
     let fs_hits: Vec<AppTrace> = scan_roots
         .par_iter()
@@ -966,6 +1051,8 @@ pub fn deep_scan_traces(app: &InstalledApp) -> Vec<AppTrace> {
         (RegRoot::Hkcu, "Software"),
         (RegRoot::Hklm, "SOFTWARE"),
         (RegRoot::Hklm, "SOFTWARE\\WOW6432Node"),
+        (RegRoot::Hkcu, "Software\\Classes"),
+        (RegRoot::Hklm, "SOFTWARE\\Classes"),
     ];
 
     for &(root, base) in reg_roots {
@@ -1010,6 +1097,92 @@ pub fn deep_scan_traces(app: &InstalledApp) -> Vec<AppTrace> {
         }
     }
 
+    // Orphaned uninstall entries left by MSI/NSIS installers.
+    let uninstall_bases: &[(RegRoot, &str)] = &[
+        (
+            RegRoot::Hklm,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            RegRoot::Hklm,
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            RegRoot::Hkcu,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+    ];
+    for &(root, base) in uninstall_bases {
+        let hive = RegKey::predef(root.hkey());
+        let Ok(parent) = hive.open_subkey_with_flags(base, KEY_READ) else {
+            continue;
+        };
+        for sub_name in parent.enum_keys().flatten() {
+            let Ok(entry) = parent.open_subkey_with_flags(&sub_name, KEY_READ) else {
+                continue;
+            };
+            let display_name: String = entry.get_value("DisplayName").unwrap_or_default();
+            if let Some(conf) = match_name(&display_name, &tokens) {
+                push_reg_key(
+                    &mut traces,
+                    &mut seen_paths,
+                    root,
+                    &format!("{base}\\{sub_name}"),
+                    conf,
+                );
+            }
+        }
+    }
+
+    // Auto-start values that point at the application.
+    let run_keys: &[(RegRoot, &str)] = &[
+        (
+            RegRoot::Hkcu,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+        ),
+        (
+            RegRoot::Hkcu,
+            r"Software\Microsoft\Windows\CurrentVersion\RunOnce",
+        ),
+        (
+            RegRoot::Hklm,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+        ),
+        (
+            RegRoot::Hklm,
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+        ),
+    ];
+    let loc_lower = app.install_location.to_lowercase();
+    for &(root, key_path) in run_keys {
+        let hive = RegKey::predef(root.hkey());
+        let Ok(key) = hive.open_subkey_with_flags(key_path, KEY_READ) else {
+            continue;
+        };
+        for (value_name, value) in key.enum_values().flatten() {
+            let data = value.to_string().to_lowercase();
+            if let Some(conf) = match_name(&value_name, &tokens) {
+                push_reg_value(
+                    &mut traces,
+                    &mut seen_paths,
+                    root,
+                    key_path,
+                    &value_name,
+                    conf,
+                );
+            } else if !loc_lower.is_empty() && data.contains(&loc_lower) {
+                push_reg_value(
+                    &mut traces,
+                    &mut seen_paths,
+                    root,
+                    key_path,
+                    &value_name,
+                    TraceConfidence::High,
+                );
+            }
+        }
+    }
+
     if uninstall_key_still_exists(app) {
         let display = format!("{}\\{}", app.reg_root.as_str(), app.reg_subkey);
         if seen_paths.insert(display.to_lowercase()) {
@@ -1049,37 +1222,51 @@ pub fn deep_scan_traces(app: &InstalledApp) -> Vec<AppTrace> {
         }
     }
 
-    if !app.install_location.is_empty() {
-        let loc_lower = app.install_location.to_lowercase();
-        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-        if let Ok(svcs) =
-            hklm.open_subkey_with_flags("SYSTEM\\CurrentControlSet\\Services", KEY_READ)
-        {
-            for svc_name in svcs.enum_keys().flatten() {
-                if let Ok(sk) = svcs.open_subkey_with_flags(&svc_name, KEY_READ) {
-                    let img: String = sk.get_value("ImagePath").unwrap_or_default();
-                    if !img.is_empty() && img.to_lowercase().contains(&loc_lower) {
-                        let sub = format!("SYSTEM\\CurrentControlSet\\Services\\{svc_name}");
-                        if seen_paths.insert(format!("hklm\\{sub}").to_lowercase()) {
-                            traces.push(AppTrace {
-                                id: 0,
-                                kind: TraceKind::Service,
-                                confidence: TraceConfidence::High,
-                                path: sub,
-                                size_bytes: 0,
-                                selected: false,
-                                reg_root: Some(RegRoot::Hklm),
-                            });
-                        }
-                    }
-                }
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    if let Ok(svcs) = hklm.open_subkey_with_flags("SYSTEM\\CurrentControlSet\\Services", KEY_READ) {
+        for svc_name in svcs.enum_keys().flatten() {
+            let Ok(sk) = svcs.open_subkey_with_flags(&svc_name, KEY_READ) else {
+                continue;
+            };
+            let img: String = sk.get_value("ImagePath").unwrap_or_default();
+            let display_name: String = sk.get_value("DisplayName").unwrap_or_default();
+            let img_hit = !loc_lower.is_empty() && img.to_lowercase().contains(&loc_lower);
+            let name_conf =
+                match_name(&svc_name, &tokens).or_else(|| match_name(&display_name, &tokens));
+            if !img_hit && name_conf.is_none() {
+                continue;
+            }
+            let conf = if img_hit {
+                TraceConfidence::High
+            } else {
+                name_conf.unwrap_or(TraceConfidence::Medium)
+            };
+            let sub = format!("SYSTEM\\CurrentControlSet\\Services\\{svc_name}");
+            if seen_paths.insert(format!("hklm\\{sub}").to_lowercase()) {
+                traces.push(AppTrace {
+                    id: 0,
+                    kind: TraceKind::Service,
+                    confidence: conf,
+                    path: sub,
+                    size_bytes: 0,
+                    selected: false,
+                    reg_root: Some(RegRoot::Hklm),
+                });
             }
         }
     }
 
     traces.sort_by(|a, b| {
-        let ca = if a.confidence == TraceConfidence::High { 0 } else { 1 };
-        let cb = if b.confidence == TraceConfidence::High { 0 } else { 1 };
+        let ca = if a.confidence == TraceConfidence::High {
+            0
+        } else {
+            1
+        };
+        let cb = if b.confidence == TraceConfidence::High {
+            0
+        } else {
+            1
+        };
         ca.cmp(&cb).then_with(|| b.size_bytes.cmp(&a.size_bytes))
     });
     for (idx, t) in traces.iter_mut().enumerate() {
@@ -1087,6 +1274,49 @@ pub fn deep_scan_traces(app: &InstalledApp) -> Vec<AppTrace> {
     }
 
     traces
+}
+
+fn push_reg_key(
+    traces: &mut Vec<AppTrace>,
+    seen: &mut HashSet<String>,
+    root: RegRoot,
+    subkey: &str,
+    conf: TraceConfidence,
+) {
+    let display = format!("{}\\{}", root.as_str(), subkey).to_lowercase();
+    if seen.insert(display) {
+        traces.push(AppTrace {
+            id: 0,
+            kind: TraceKind::RegistryKey,
+            confidence: conf,
+            path: subkey.to_string(),
+            size_bytes: 0,
+            selected: conf == TraceConfidence::High,
+            reg_root: Some(root),
+        });
+    }
+}
+
+fn push_reg_value(
+    traces: &mut Vec<AppTrace>,
+    seen: &mut HashSet<String>,
+    root: RegRoot,
+    key: &str,
+    value_name: &str,
+    conf: TraceConfidence,
+) {
+    let display = format!("{}\\{}\\{}", root.as_str(), key, value_name).to_lowercase();
+    if seen.insert(display) {
+        traces.push(AppTrace {
+            id: 0,
+            kind: TraceKind::RegistryValue,
+            confidence: conf,
+            path: format!("{key}\u{1}{value_name}"),
+            size_bytes: 0,
+            selected: conf == TraceConfidence::High,
+            reg_root: Some(root),
+        });
+    }
 }
 
 fn is_safe_install_dir(path: &Path) -> bool {
@@ -1127,11 +1357,63 @@ pub fn delete_selected_traces(traces: &[AppTrace]) -> TraceDeleteReport {
                     fs::remove_file(p).map_err(|e| e.to_string())
                 }
             }
-            TraceKind::RegistryKey | TraceKind::Service => {
+            TraceKind::RegistryKey => {
                 if let Some(root) = trace.reg_root {
+                    let hive = RegKey::predef(root.hkey());
+                    if hive.open_subkey_with_flags(&trace.path, KEY_READ).is_err() {
+                        Ok(())
+                    } else {
+                        hive.delete_subkey_all(&trace.path)
+                            .map_err(|e| e.to_string())
+                    }
+                } else {
+                    Err("Missing registry root".into())
+                }
+            }
+            TraceKind::Service => {
+                let svc_name = trace
+                    .path
+                    .rsplit('\\')
+                    .next()
+                    .unwrap_or(trace.path.as_str())
+                    .to_string();
+                let reg_res = trace.reg_root.map(|root| {
                     let hive = RegKey::predef(root.hkey());
                     hive.delete_subkey_all(&trace.path)
                         .map_err(|e| e.to_string())
+                });
+                match reg_res {
+                    Some(Ok(())) => Ok(()),
+                    other => {
+                        // Services protect their key; the SCM is the supported path.
+                        let _ = winapi::hidden_std_cmd("sc")
+                            .args(["stop", svc_name.as_str()])
+                            .status();
+                        let deleted = winapi::hidden_std_cmd("sc")
+                            .args(["delete", svc_name.as_str()])
+                            .status()
+                            .map(|s| s.success())
+                            .unwrap_or(false);
+                        if deleted {
+                            Ok(())
+                        } else {
+                            other.unwrap_or(Err("Missing registry root".into()))
+                        }
+                    }
+                }
+            }
+            TraceKind::RegistryValue => {
+                if let Some(root) = trace.reg_root {
+                    match trace.path.split_once('\u{1}') {
+                        Some((key_path, value_name)) => {
+                            let hive = RegKey::predef(root.hkey());
+                            match hive.open_subkey_with_flags(key_path, KEY_SET_VALUE) {
+                                Ok(key) => key.delete_value(value_name).map_err(|e| e.to_string()),
+                                Err(_) => Ok(()),
+                            }
+                        }
+                        None => Err("Malformed registry value trace".into()),
+                    }
                 } else {
                     Err("Missing registry root".into())
                 }
@@ -1174,10 +1456,22 @@ mod tests {
 
     #[test]
     fn critical_system_processes_are_strictly_protected() {
-        assert!(is_critical_system_process("explorer.exe", r"c:\windows\explorer.exe"));
-        assert!(is_critical_system_process("svchost.exe", r"c:\windows\system32\svchost.exe"));
-        assert!(is_critical_system_process("reforge.exe", r"c:\tools\reforge.exe"));
-        assert!(!is_critical_system_process("discord.exe", r"c:\users\u\appdata\local\discord\discord.exe"));
+        assert!(is_critical_system_process(
+            "explorer.exe",
+            r"c:\windows\explorer.exe"
+        ));
+        assert!(is_critical_system_process(
+            "svchost.exe",
+            r"c:\windows\system32\svchost.exe"
+        ));
+        assert!(is_critical_system_process(
+            "reforge.exe",
+            r"c:\tools\reforge.exe"
+        ));
+        assert!(!is_critical_system_process(
+            "discord.exe",
+            r"c:\users\u\appdata\local\discord\discord.exe"
+        ));
     }
 
     #[test]
@@ -1198,6 +1492,9 @@ mod tests {
     #[test]
     fn live_registry_scan_runs_fast_and_finds_apps() {
         let apps = scan_installed_apps(false);
-        assert!(!apps.is_empty(), "Expected installed Windows apps in registry");
+        assert!(
+            !apps.is_empty(),
+            "Expected installed Windows apps in registry"
+        );
     }
 }

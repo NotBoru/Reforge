@@ -2,7 +2,7 @@ use crate::core::catalog::find_by_winget_id;
 use crate::core::installer::{detect_header_columns, slice_col};
 use crate::core::winapi::hidden_tokio_cmd;
 use std::sync::Arc;
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{Semaphore, mpsc};
 
 #[derive(Debug, Clone)]
 pub struct AppUpdate {
@@ -34,6 +34,8 @@ pub async fn check_for_updates() -> Result<Vec<AppUpdate>, String> {
     let output = hidden_tokio_cmd("winget")
         .args([
             "upgrade",
+            "--source",
+            "winget",
             "--accept-source-agreements",
             "--disable-interactivity",
         ])
@@ -80,7 +82,11 @@ fn parse_winget_upgrade_table(raw: &str) -> Vec<AppUpdate> {
             continue;
         }
         // Stop at summary footer ("N upgrades available." / "N atualizações disponíveis.")
-        if trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        if trimmed
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
             && !trimmed.contains('.')
             && trimmed.split_whitespace().count() <= 6
         {
@@ -116,17 +122,19 @@ fn parse_winget_upgrade_table(raw: &str) -> Vec<AppUpdate> {
     items
 }
 
-/// Updates selected apps in parallel (capped safely to avoid installer mutex contention).
+/// Updates selected apps. WinGet is serialized internally, so two workers max.
 pub async fn run_updates_batch(
     ids: Vec<String>,
     max_concurrent: usize,
     tx: mpsc::UnboundedSender<UpdateProgressEvent>,
 ) {
-    let sem = Arc::new(Semaphore::new(max_concurrent.clamp(1, 3)));
+    let sem = Arc::new(Semaphore::new(max_concurrent.clamp(1, 2)));
+    let gate = Arc::new(tokio::sync::Mutex::new(()));
     let mut handles = Vec::with_capacity(ids.len());
 
     for id in ids {
         let sem = Arc::clone(&sem);
+        let gate = Arc::clone(&gate);
         let tx = tx.clone();
         handles.push(tokio::spawn(async move {
             let _permit = match sem.acquire_owned().await {
@@ -138,41 +146,9 @@ pub async fn run_updates_batch(
                 status: UpdateItemStatus::Updating,
             });
 
-            let output = hidden_tokio_cmd("winget")
-                .args([
-                    "upgrade",
-                    "--id",
-                    &id,
-                    "-e",
-                    "--silent",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--disable-interactivity",
-                ])
-                .output()
-                .await;
-
-            let status = match output {
-                Ok(out) if out.status.success() => UpdateItemStatus::Updated,
-                Ok(out) => {
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    let msg = stderr
-                        .trim()
-                        .lines()
-                        .last()
-                        .or_else(|| {
-                            stdout
-                                .trim()
-                                .lines()
-                                .rev()
-                                .find(|l| !l.trim().is_empty())
-                        })
-                        .unwrap_or("Update failed")
-                        .to_string();
-                    UpdateItemStatus::Failed(msg)
-                }
-                Err(e) => UpdateItemStatus::Failed(e.to_string()),
+            let status = {
+                let _gate = gate.lock().await;
+                upgrade_with_retry(&id).await
             };
 
             let _ = tx.send(UpdateProgressEvent { id, status });
@@ -182,6 +158,83 @@ pub async fn run_updates_batch(
     for h in handles {
         let _ = h.await;
     }
+}
+
+async fn upgrade_with_retry(id: &str) -> UpdateItemStatus {
+    for attempt in 0..2 {
+        match winget_upgrade_once(id).await {
+            Ok(()) => return UpdateItemStatus::Updated,
+            Err(msg) => {
+                if attempt == 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                } else {
+                    return UpdateItemStatus::Failed(msg);
+                }
+            }
+        }
+    }
+    UpdateItemStatus::Failed("winget upgrade failed".into())
+}
+
+fn upgrade_exit_ok(code: i64) -> bool {
+    // success, reboot required, already installed, no applicable update
+    matches!(code as u32, 0 | 3010 | 1641 | 0x8A15_002B | 0x8A15_0014)
+}
+
+async fn winget_upgrade_once(id: &str) -> Result<(), String> {
+    let output = hidden_tokio_cmd("winget")
+        .args([
+            "upgrade",
+            "--id",
+            id,
+            "-e",
+            "--silent",
+            "--source",
+            "winget",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .output()
+        .await
+        .map_err(|e| format!("winget launch failed: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let code = output.status.code().unwrap_or(-1) as i64;
+    let lower = format!("{stdout}\n{stderr}").to_lowercase();
+
+    if upgrade_exit_ok(code)
+        || lower.contains("no applicable update")
+        || lower.contains("nenhuma atualizacao aplicavel")
+        || lower.contains("nenhuma atualização aplicável")
+        || lower.contains("no available upgrade")
+    {
+        return Ok(());
+    }
+
+    let pick = |text: &str| {
+        text.trim()
+            .lines()
+            .rev()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_string()
+    };
+    let mut msg = pick(&stderr);
+    if msg.is_empty() {
+        msg = pick(&stdout);
+    }
+    if msg.len() > 160 {
+        msg.truncate(157);
+        msg.push_str("...");
+    }
+    Err(if msg.is_empty() {
+        format!("winget exit code {code}")
+    } else {
+        msg
+    })
 }
 
 #[cfg(test)]
@@ -205,4 +258,3 @@ Visual Studio Code       Microsoft.VisualStudioCode 1.94.0 1.95.2     winget\r\n
         assert_eq!(parsed[1].name, "Visual Studio Code");
     }
 }
-

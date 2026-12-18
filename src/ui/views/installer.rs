@@ -1,17 +1,17 @@
-use crate::app::{App, InstallTaskState, InstallerFilter, Message, INSTALLER_PAGE_SIZE};
-use crate::core::catalog::{catalog, AppCategory, CatalogApp};
+use crate::app::{App, INSTALLER_PAGE_SIZE, InstallTaskState, InstallerFilter, Message};
+use crate::core::catalog::{AppCategory, CatalogApp, catalog};
 use crate::core::installer::{InstallStage, WingetSearchResult};
 use crate::core::winapi::{format_bytes, format_speed};
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::ui::components::{
     app_logo, checkbox_box, clean_list, destructive_subtle_button, empty_state, h_divider,
     hover_row, page_header, primary_button, search_bar, segmented_control, soft_panel, status_dot,
 };
 use crate::ui::icons;
 use crate::ui::motion;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, FONT_SEMIBOLD, Palette};
 use iced::alignment::Vertical;
-use iced::widget::{button, column, container, progress_bar, row, scrollable, text, Space};
+use iced::widget::{Space, button, column, container, progress_bar, row, scrollable, text};
 use iced::{Element, Length, Padding};
 
 fn format_count(n: usize) -> String {
@@ -94,17 +94,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             Some(motion::spinner(
                 app.motion.spinner_phase,
                 13.0,
-                p.accent_fg,
+                p.text_muted,
                 p.hairline,
             ))
         } else {
-            Some(
-                icons::download(
-                    14.0,
-                    if can_install { p.accent_fg } else { p.text_muted },
-                )
-                .into(),
-            )
+            None
         },
         if can_install {
             Some(Message::StartInstallBatch)
@@ -206,7 +200,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         container(if app.winget_searching {
             empty_state(
                 p,
-                motion::spinner(app.motion.spinner_phase, 22.0, p.accent, p.hairline),
+                motion::spinner(app.motion.spinner_phase, 22.0, p.text_primary, p.hairline),
                 s.scanning,
                 "",
             )
@@ -247,19 +241,29 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             let mut r = row![].spacing(10).align_y(Vertical::Center);
             if page > 1 {
                 r = r.push(
-                    button(text("‹").font(FONT_SEMIBOLD).size(14).color(p.text_secondary))
-                        .padding([2, 8])
-                        .style(theme::btn_ghost(p))
-                        .on_press(Message::InstallerPageChanged(page - 1)),
+                    button(
+                        text("‹")
+                            .font(FONT_SEMIBOLD)
+                            .size(14)
+                            .color(p.text_secondary),
+                    )
+                    .padding([2, 8])
+                    .style(theme::btn_ghost(p))
+                    .on_press(Message::InstallerPageChanged(page - 1)),
                 );
             }
             r = r.push(text(meta).font(FONT_REGULAR).size(11.5).color(p.text_muted));
             if page < total_pages {
                 r = r.push(
-                    button(text("›").font(FONT_SEMIBOLD).size(14).color(p.text_secondary))
-                        .padding([2, 8])
-                        .style(theme::btn_ghost(p))
-                        .on_press(Message::InstallerPageChanged(page + 1)),
+                    button(
+                        text("›")
+                            .font(FONT_SEMIBOLD)
+                            .size(14)
+                            .color(p.text_secondary),
+                    )
+                    .padding([2, 8])
+                    .style(theme::btn_ghost(p))
+                    .on_press(Message::InstallerPageChanged(page + 1)),
                 );
             }
             container(r)
@@ -361,9 +365,7 @@ fn view_catalog_row<'a>(
         selected,
         Message::HoverEnter(hkey.clone()),
         Message::HoverExit(hkey),
-        row![main_btn, info_btn]
-            .align_y(Vertical::Center)
-            .into(),
+        row![main_btn, info_btn].align_y(Vertical::Center).into(),
     )
 }
 
@@ -473,7 +475,11 @@ fn view_install_queue<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     .into()
 }
 
-fn view_queue_row<'a>(app: &'a App, task: &'a InstallTaskState, p: Palette) -> Element<'a, Message> {
+fn view_queue_row<'a>(
+    app: &'a App,
+    task: &'a InstallTaskState,
+    p: Palette,
+) -> Element<'a, Message> {
     let (status_text, bar_val, bar_color) = match &task.stage {
         InstallStage::Queued => ("Queued".to_string(), 0.04, p.text_muted),
         InstallStage::Resolving => ("Resolving...".to_string(), 0.10, p.accent),
@@ -509,7 +515,10 @@ fn view_queue_row<'a>(app: &'a App, task: &'a InstallTaskState, p: Palette) -> E
             (format!("Installing ({method}{sig})..."), 0.94, p.warning)
         }
         InstallStage::Done { elapsed_ms, method } => (
-            format!("Installed via {method} ({:.1}s)", *elapsed_ms as f64 / 1000.0),
+            format!(
+                "Installed via {method} ({:.1}s)",
+                *elapsed_ms as f64 / 1000.0
+            ),
             1.0,
             p.success,
         ),
@@ -540,7 +549,7 @@ fn view_queue_row<'a>(app: &'a App, task: &'a InstallTaskState, p: Palette) -> E
                 .align_y(Vertical::Center),
                 progress_bar(0.0..=1.0, bar_val)
                     .girth(Length::Fixed(3.5))
-                    .style(theme::progress_style(p, bar_color)),
+                    .style(theme::progress_style(p, p.text_primary)),
             ]
             .spacing(5)
             .width(Length::Fill),

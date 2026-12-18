@@ -1,16 +1,16 @@
 use crate::app::{App, Message};
 use crate::core::debloater::{BloatPackage, BloatSafety, DEEP_DEBLOAT_TOOLS};
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::ui::components::{
     checkbox_box, clean_list, destructive_button, empty_state, h_divider, hover_row, page_header,
     secondary_button, section_heading, status_dot,
 };
 use crate::ui::icons;
 use crate::ui::motion;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, Palette};
 use iced::alignment::Vertical;
-use iced::widget::{button, checkbox, column, container, row, scrollable, text, Space};
-use iced::{Color, Element, Length, Padding};
+use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text};
+use iced::{Element, Length, Padding};
 use std::collections::BTreeMap;
 
 pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
@@ -39,11 +39,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 Some(motion::spinner(
                     app.motion.spinner_phase,
                     13.0,
-                    p.accent,
+                    p.text_muted,
                     p.hairline,
                 ))
             } else {
-                Some(icons::refresh(13.0, p.text_secondary).into())
+                None
             },
             if app.bloat_scanning || app.bloat_removing {
                 None
@@ -64,21 +64,11 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 Some(motion::spinner(
                     app.motion.spinner_phase,
                     13.0,
-                    Color::WHITE,
+                    p.text_muted,
                     p.hairline,
                 ))
             } else {
-                Some(
-                    icons::trash(
-                        13.0,
-                        if selected_count > 0 {
-                            Color::WHITE
-                        } else {
-                            p.text_muted
-                        },
-                    )
-                    .into(),
-                )
+                None
             },
             if selected_count > 0 && !app.bloat_removing {
                 Some(Message::PromptDebloatConfirm)
@@ -140,10 +130,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             let content = container(
                 row![
                     column![
-                        text(name)
-                            .font(FONT_MEDIUM)
-                            .size(13)
-                            .color(p.text_primary),
+                        text(name).font(FONT_MEDIUM).size(13).color(p.text_primary),
                         text(desc)
                             .font(FONT_REGULAR)
                             .size(12)
@@ -162,7 +149,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                             Some(motion::spinner(
                                 app.motion.spinner_phase,
                                 12.5,
-                                p.accent,
+                                p.text_muted,
                                 p.hairline,
                             ))
                         } else {
@@ -206,7 +193,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     if app.bloat_scanning {
         body = body.push(empty_state(
             p,
-            motion::spinner(app.motion.spinner_phase, 22.0, p.accent, p.hairline),
+            motion::spinner(app.motion.spinner_phase, 22.0, p.text_primary, p.hairline),
             s.scanning,
             "",
         ));

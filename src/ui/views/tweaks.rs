@@ -1,14 +1,14 @@
 use crate::app::{App, Message};
 use crate::core::tweaks::{SystemTweak, TweakCategory};
-use crate::i18n::{tr, Lang};
+use crate::i18n::{Lang, tr};
 use crate::ui::components::{
     clean_list, h_divider, hover_row, page_header, primary_button, secondary_button,
     section_heading, segmented_control,
 };
 use crate::ui::icons;
-use crate::ui::theme::{self, Palette, FONT_MEDIUM, FONT_REGULAR};
+use crate::ui::theme::{self, FONT_MEDIUM, FONT_REGULAR, Palette};
 use iced::alignment::Vertical;
-use iced::widget::{column, container, row, scrollable, text, toggler, Space};
+use iced::widget::{Space, column, container, row, scrollable, text, toggler};
 use iced::{Element, Length, Padding};
 
 fn cat_name(cat: TweakCategory, lang: Lang) -> &'static str {
@@ -28,13 +28,13 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         secondary_button(
             p,
             s.restore_defaults.into(),
-            Some(icons::rotate_ccw(13.0, p.text_secondary).into()),
+            None,
             Some(Message::PromptTweaksConfirm(false)),
         ),
         primary_button(
             p,
             s.apply_recommended.into(),
-            Some(icons::sparkles(13.0, p.accent_fg).into()),
+            None,
             Some(Message::PromptTweaksConfirm(true)),
         ),
     ]
@@ -81,7 +81,7 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
             secondary_button(
                 p,
                 s.create_restore_point.into(),
-                Some(icons::shield_check(13.0, p.accent).into()),
+                None,
                 Some(Message::CreateRestorePoint),
             ),
         ]
@@ -125,12 +125,10 @@ pub fn view<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                 let hkey = format!("twk_{:?}", tweak.id);
                 let ht = app.motion.hover_level(&hkey);
 
-                let mut title_line = row![text(name)
-                    .font(FONT_MEDIUM)
-                    .size(13)
-                    .color(p.text_primary)]
-                .spacing(6)
-                .align_y(Vertical::Center);
+                let mut title_line =
+                    row![text(name).font(FONT_MEDIUM).size(13).color(p.text_primary)]
+                        .spacing(6)
+                        .align_y(Vertical::Center);
 
                 if tweak.requires_admin && !app.sys_info.is_admin {
                     title_line = title_line.push(icons::lock(11.5, p.text_muted));

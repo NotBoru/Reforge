@@ -15,6 +15,7 @@ pub enum CleanCategoryId {
     WindowsUpdateCache,
     AppCaches,
     ExplorerCaches,
+    ErrorReports,
     RecycleBin,
     PrefetchAndDns,
 }
@@ -57,20 +58,42 @@ fn push_if_exists(vec: &mut Vec<PathBuf>, p: PathBuf) {
     }
 }
 
+fn dedupe_paths(paths: &mut Vec<PathBuf>) {
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|p| {
+        let key = p
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase();
+        seen.insert(key)
+    });
+}
+
+fn env_path(var: &str) -> Option<PathBuf> {
+    std::env::var(var)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 fn collect_browser_cache_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    if local.is_empty() {
+    let Some(local_p) = env_path("LOCALAPPDATA") else {
         return paths;
-    }
-    let local_p = PathBuf::from(&local);
+    };
 
     // Chromium-based browsers: strictly cache subdirs ONLY (never cookies, logins, bookmarks, or history)
     let chromium_roots = [
         local_p.join(r"Google\Chrome\User Data"),
+        local_p.join(r"Google\Chrome Beta\User Data"),
+        local_p.join(r"Google\Chrome SxS\User Data"),
         local_p.join(r"Microsoft\Edge\User Data"),
         local_p.join(r"BraveSoftware\Brave-Browser\User Data"),
+        local_p.join(r"BraveSoftware\Brave-Browser-Beta\User Data"),
         local_p.join(r"Vivaldi\User Data"),
+        local_p.join(r"Yandex\YandexBrowser\User Data"),
+        local_p.join(r"Chromium\User Data"),
+        local_p.join(r"Thorium\User Data"),
         local_p.join(r"Opera Software\Opera Stable"),
         local_p.join(r"Opera Software\Opera GX Stable"),
     ];
@@ -81,8 +104,11 @@ fn collect_browser_cache_paths() -> Vec<PathBuf> {
         "Code Cache",
         "GPUCache",
         "DawnCache",
+        "DawnGraphiteCache",
+        "DawnWebGPUCache",
         "GrShaderCache",
         "ShaderCache",
+        "Media Cache",
     ];
 
     for root in chromium_roots {
@@ -96,7 +122,7 @@ fn collect_browser_cache_paths() -> Vec<PathBuf> {
         if let Ok(entries) = fs::read_dir(&root) {
             for e in entries.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
-                if name == "Default" || name.starts_with("Profile ") {
+                if name == "Default" || name == "Guest Profile" || name.starts_with("Profile ") {
                     let prof = e.path();
                     for sub in &cache_subdirs {
                         push_if_exists(&mut paths, prof.join(sub));
@@ -106,90 +132,201 @@ fn collect_browser_cache_paths() -> Vec<PathBuf> {
         }
     }
 
-    // Firefox & Zen Browser cache2
+    // Firefox & Zen Browser caches (cache2 is safe: it never holds cookies or logins)
     for gecko_root in [
         local_p.join(r"Mozilla\Firefox\Profiles"),
         local_p.join(r"zen\Profiles"),
+        local_p.join(r"Waterfox\Profiles"),
     ] {
         if let Ok(entries) = fs::read_dir(&gecko_root) {
             for e in entries.flatten() {
-                push_if_exists(&mut paths, e.path().join("cache2"));
-                push_if_exists(&mut paths, e.path().join("startupCache"));
+                for sub in [
+                    "cache2",
+                    "startupCache",
+                    "shader-cache",
+                    "thumbnails",
+                    "OfflineCache",
+                ] {
+                    push_if_exists(&mut paths, e.path().join(sub));
+                }
             }
         }
     }
 
+    // Legacy WinINet cache used by the shell and a few desktop apps
+    push_if_exists(&mut paths, local_p.join(r"Microsoft\Windows\INetCache\IE"));
+    push_if_exists(
+        &mut paths,
+        local_p.join(r"Microsoft\Windows\INetCache\Content.Outlook"),
+    );
+
+    dedupe_paths(&mut paths);
     paths
 }
 
 fn collect_gpu_cache_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let lp = PathBuf::from(&local);
+    if let Some(lp) = env_path("LOCALAPPDATA") {
         push_if_exists(&mut paths, lp.join(r"NVIDIA\DXCache"));
         push_if_exists(&mut paths, lp.join(r"NVIDIA\GLCache"));
+        push_if_exists(&mut paths, lp.join(r"NVIDIA\OptixCache"));
+        push_if_exists(&mut paths, lp.join(r"NVIDIA\ComputeCache"));
         push_if_exists(&mut paths, lp.join(r"AMD\DxCache"));
+        push_if_exists(&mut paths, lp.join(r"AMD\DxcCache"));
+        push_if_exists(&mut paths, lp.join(r"AMD\Dx9Cache"));
         push_if_exists(&mut paths, lp.join(r"AMD\GLCache"));
+        push_if_exists(&mut paths, lp.join(r"AMD\VkCache"));
+        push_if_exists(&mut paths, lp.join(r"Intel\ShaderCache"));
         push_if_exists(&mut paths, lp.join("D3DSCache"));
     }
-    if let Ok(local_low) = std::env::var("USERPROFILE") {
-        let ll = PathBuf::from(local_low).join(r"AppData\LocalLow");
+    if let Some(profile) = env_path("USERPROFILE") {
+        let ll = profile.join(r"AppData\LocalLow");
         push_if_exists(&mut paths, ll.join(r"NVIDIA\PerDriverVersion\DXCache"));
+        push_if_exists(&mut paths, ll.join(r"NVIDIA\PerDriverVersion\GLCache"));
         push_if_exists(&mut paths, ll.join(r"Intel\ShaderCache"));
     }
-    if let Ok(pd) = std::env::var("PROGRAMDATA") {
-        push_if_exists(&mut paths, PathBuf::from(pd).join(r"NVIDIA Corporation\NV_Cache"));
+    if let Some(pd) = env_path("PROGRAMDATA") {
+        push_if_exists(&mut paths, pd.join(r"NVIDIA Corporation\NV_Cache"));
     }
+    dedupe_paths(&mut paths);
     paths
 }
 
 fn collect_app_cache_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Ok(roaming) = std::env::var("APPDATA") {
-        let rp = PathBuf::from(&roaming);
-        for d in ["discord", "discordcanary", "discordptb", "vesktop"] {
-            push_if_exists(&mut paths, rp.join(d).join("Cache"));
-            push_if_exists(&mut paths, rp.join(d).join("Code Cache"));
-            push_if_exists(&mut paths, rp.join(d).join("GPUCache"));
+    let chromium_apps = [
+        "discord",
+        "discordcanary",
+        "discordptb",
+        "vesktop",
+        "Slack",
+        "Cursor",
+        "VSCodium",
+        "Windsurf",
+        "Code",
+    ];
+    if let Some(rp) = env_path("APPDATA") {
+        for app in chromium_apps {
+            for sub in [
+                "Cache",
+                "Code Cache",
+                "GPUCache",
+                "DawnCache",
+                "GrShaderCache",
+            ] {
+                push_if_exists(&mut paths, rp.join(app).join(sub));
+            }
         }
-        push_if_exists(&mut paths, rp.join(r"Code\Cache"));
-        push_if_exists(&mut paths, rp.join(r"Code\CachedData"));
-        push_if_exists(&mut paths, rp.join(r"Code\GPUCache"));
+        for sub in ["Cache", "CachedData", "GPUCache", "CachedExtensionVSIXs"] {
+            push_if_exists(&mut paths, rp.join("Code").join(sub));
+        }
+        // Legacy Microsoft Teams client
+        for sub in ["Cache", "Code Cache", "GPUCache", "logs"] {
+            push_if_exists(&mut paths, rp.join(r"Microsoft\Teams").join(sub));
+        }
     }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let lp = PathBuf::from(&local);
+    if let Some(lp) = env_path("LOCALAPPDATA") {
         push_if_exists(&mut paths, lp.join(r"Steam\htmlcache"));
         push_if_exists(&mut paths, lp.join(r"Spotify\Storage"));
         push_if_exists(&mut paths, lp.join(r"Spotify\Browser\Cache"));
-        push_if_exists(&mut paths, lp.join(r"CrashDumps"));
+        push_if_exists(&mut paths, lp.join(r"EpicGamesLauncher\Saved\webcache"));
+        push_if_exists(&mut paths, lp.join(r"Microsoft\EdgeWebView\Default\Cache"));
+        // New Teams (MSIX) WebView2 cache
+        push_if_exists(
+            &mut paths,
+            lp.join(
+                r"Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache",
+            ),
+        );
+        // Developer package manager caches (re-downloaded automatically, never user data)
+        push_if_exists(&mut paths, lp.join("npm-cache"));
+        push_if_exists(&mut paths, lp.join(r"pip\Cache"));
+        push_if_exists(&mut paths, lp.join(r"NuGet\v3-cache"));
+        push_if_exists(&mut paths, lp.join(r"Yarn\Cache"));
+        push_if_exists(&mut paths, lp.join(r"Temp\NuGetScratch"));
     }
-    push_if_exists(&mut paths, PathBuf::from(r"C:\Program Files (x86)\Steam\appcache\httpcache"));
+    push_if_exists(
+        &mut paths,
+        PathBuf::from(r"C:\Program Files (x86)\Steam\appcache\httpcache"),
+    );
+    dedupe_paths(&mut paths);
     paths
 }
 
 fn build_category_templates() -> Vec<CleanCategory> {
-    let user_temp = vec![std::env::temp_dir()];
-    let win_temp = vec![PathBuf::from(r"C:\Windows\Temp")];
+    let mut user_temp = vec![std::env::temp_dir()];
+    if let Some(lp) = env_path("LOCALAPPDATA") {
+        push_if_exists(&mut user_temp, lp.join("Temp"));
+    }
+    if let Some(profile) = env_path("USERPROFILE") {
+        push_if_exists(&mut user_temp, profile.join(r"AppData\LocalLow\Temp"));
+    }
+    dedupe_paths(&mut user_temp);
+
+    let mut win_temp = Vec::new();
+    push_if_exists(&mut win_temp, PathBuf::from(r"C:\Windows\Temp"));
+    push_if_exists(&mut win_temp, PathBuf::from(r"C:\Windows\SystemTemp"));
+    push_if_exists(
+        &mut win_temp,
+        PathBuf::from(r"C:\Windows\Downloaded Program Files"),
+    );
 
     let mut logs = Vec::new();
     push_if_exists(&mut logs, PathBuf::from(r"C:\Windows\Logs"));
     push_if_exists(&mut logs, PathBuf::from(r"C:\Windows\Panther"));
     push_if_exists(&mut logs, PathBuf::from(r"C:\Windows\Minidump"));
     push_if_exists(&mut logs, PathBuf::from(r"C:\Windows\LiveKernelReports"));
-    if let Ok(pd) = std::env::var("PROGRAMDATA") {
-        push_if_exists(&mut logs, PathBuf::from(pd).join(r"Microsoft\Windows\WER"));
+    push_if_exists(&mut logs, PathBuf::from(r"C:\Windows\memory.dmp"));
+
+    let mut error_reports = Vec::new();
+    if let Some(pd) = env_path("PROGRAMDATA") {
+        push_if_exists(
+            &mut error_reports,
+            pd.join(r"Microsoft\Windows\WER\ReportArchive"),
+        );
+        push_if_exists(
+            &mut error_reports,
+            pd.join(r"Microsoft\Windows\WER\ReportQueue"),
+        );
+        push_if_exists(&mut error_reports, pd.join(r"Microsoft\Windows\WER\Temp"));
+    }
+    if let Some(lp) = env_path("LOCALAPPDATA") {
+        push_if_exists(&mut error_reports, lp.join("CrashDumps"));
+        push_if_exists(
+            &mut error_reports,
+            lp.join(r"Microsoft\Windows\WER\ReportArchive"),
+        );
+        push_if_exists(
+            &mut error_reports,
+            lp.join(r"Microsoft\Windows\WER\ReportQueue"),
+        );
     }
 
     let mut win_update = Vec::new();
-    push_if_exists(&mut win_update, PathBuf::from(r"C:\Windows\SoftwareDistribution\Download"));
-    push_if_exists(&mut win_update, PathBuf::from(r"C:\Windows\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"));
+    push_if_exists(
+        &mut win_update,
+        PathBuf::from(r"C:\Windows\SoftwareDistribution\Download"),
+    );
+    push_if_exists(
+        &mut win_update,
+        PathBuf::from(r"C:\Windows\SoftwareDistribution\DeliveryOptimization"),
+    );
+    push_if_exists(
+        &mut win_update,
+        PathBuf::from(
+            r"C:\Windows\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
+        ),
+    );
+    if let Some(pd) = env_path("PROGRAMDATA") {
+        push_if_exists(
+            &mut win_update,
+            pd.join(r"Microsoft\Windows\DeliveryOptimization\Cache"),
+        );
+    }
 
     let mut explorer = Vec::new();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        push_if_exists(
-            &mut explorer,
-            PathBuf::from(local).join(r"Microsoft\Windows\Explorer"),
-        );
+    if let Some(lp) = env_path("LOCALAPPDATA") {
+        push_if_exists(&mut explorer, lp.join(r"Microsoft\Windows\Explorer"));
     }
 
     let mut prefetch = Vec::new();
@@ -200,8 +337,8 @@ fn build_category_templates() -> Vec<CleanCategory> {
             id: CleanCategoryId::UserTemp,
             name_en: "User Temporary Files",
             name_pt: "Arquivos Temporários do Usuário",
-            desc_en: "Leftover installer extracts, scratch files & session temps (%TEMP%)",
-            desc_pt: "Restos de instaladores e arquivos temporários (%TEMP%)",
+            desc_en: "Leftover installer extracts, %TEMP%, LocalLow temps and session caches",
+            desc_pt: "Restos de instaladores, %TEMP%, temporários do LocalLow e caches de sessão",
             paths: user_temp,
             size_bytes: 0,
             file_count: 0,
@@ -226,8 +363,8 @@ fn build_category_templates() -> Vec<CleanCategory> {
             id: CleanCategoryId::BrowserCaches,
             name_en: "Browser Caches",
             name_pt: "Cache de Navegadores",
-            desc_en: "Chrome, Edge, Brave, Firefox, Opera & Vivaldi cache (keeps logins & cookies)",
-            desc_pt: "Cache do Chrome, Edge, Brave, Firefox, Opera e Vivaldi (mantém logins e cookies)",
+            desc_en: "Chrome, Edge, Brave, Opera, Vivaldi, Yandex, Firefox & Zen caches (keeps logins & cookies)",
+            desc_pt: "Cache de Chrome, Edge, Brave, Opera, Vivaldi, Yandex, Firefox e Zen (mantém logins e cookies)",
             paths: collect_browser_cache_paths(),
             size_bytes: 0,
             file_count: 0,
@@ -252,8 +389,8 @@ fn build_category_templates() -> Vec<CleanCategory> {
             id: CleanCategoryId::WindowsLogsAndDumps,
             name_en: "System Logs & Crash Dumps",
             name_pt: "Logs do Sistema e Crash Dumps",
-            desc_en: "Windows logs, WER error reports, Panther setup logs & minidumps",
-            desc_pt: "Logs do Windows, relatórios WER, Panther e arquivos minidump",
+            desc_en: "Windows logs, Panther setup, WER, minidumps, LiveKernelReports & memory.dmp",
+            desc_pt: "Logs do Windows, Panther, WER, minidumps, LiveKernelReports e memory.dmp",
             paths: logs,
             size_bytes: 0,
             file_count: 0,
@@ -265,8 +402,8 @@ fn build_category_templates() -> Vec<CleanCategory> {
             id: CleanCategoryId::WindowsUpdateCache,
             name_en: "Windows Update & Delivery Cache",
             name_pt: "Cache do Windows Update",
-            desc_en: "Downloaded update packages and Delivery Optimization cache",
-            desc_pt: "Pacotes já baixados do Windows Update e Otimização de Entrega",
+            desc_en: "Downloaded update packages and Delivery Optimization caches",
+            desc_pt: "Pacotes já baixados do Windows Update e caches da Otimização de Entrega",
             paths: win_update,
             size_bytes: 0,
             file_count: 0,
@@ -278,8 +415,8 @@ fn build_category_templates() -> Vec<CleanCategory> {
             id: CleanCategoryId::AppCaches,
             name_en: "Desktop App Caches",
             name_pt: "Cache de Aplicativos",
-            desc_en: "Discord, Steam, Spotify, VS Code cache & user crash dumps",
-            desc_pt: "Cache do Discord, Steam, Spotify, VS Code e crash dumps",
+            desc_en: "Discord, Slack, Teams, Steam, Spotify, IDE & npm/pip/NuGet caches",
+            desc_pt: "Cache do Discord, Slack, Teams, Steam, Spotify, IDEs e npm/pip/NuGet",
             paths: collect_app_cache_paths(),
             size_bytes: 0,
             file_count: 0,
@@ -294,6 +431,19 @@ fn build_category_templates() -> Vec<CleanCategory> {
             desc_en: "Windows Explorer thumbcache_*.db and iconcache_*.db files",
             desc_pt: "Arquivos thumbcache_*.db e iconcache_*.db do Explorador",
             paths: explorer,
+            size_bytes: 0,
+            file_count: 0,
+            selected: true,
+            requires_admin: false,
+            safe_default: true,
+        },
+        CleanCategory {
+            id: CleanCategoryId::ErrorReports,
+            name_en: "Error Reports & App Crash Dumps",
+            name_pt: "Relatórios de Erro e Crash Dumps",
+            desc_en: "Windows Error Reporting archives, queues and per-user app crash dumps",
+            desc_pt: "Arquivos do Windows Error Reporting, filas e dumps de apps",
+            paths: error_reports,
             size_bytes: 0,
             file_count: 0,
             selected: true,
@@ -352,6 +502,14 @@ pub fn initial_categories() -> CleanScanResult {
 
 fn scan_dir_stats(cat_id: CleanCategoryId, root: &Path) -> (u64, u64) {
     if !root.exists() {
+        return (0, 0);
+    }
+    // A category may point at a single large file (e.g. C:\Windows\memory.dmp)
+    if root.is_file() {
+        if should_clean_file(cat_id, root) {
+            let len = fs::metadata(root).map(|m| m.len()).unwrap_or(0);
+            return (len, 1);
+        }
         return (0, 0);
     }
     // Fan out across top-level entries in parallel via Rayon so huge folders like %TEMP%
@@ -438,6 +596,17 @@ fn clean_root_parallel(cat_id: CleanCategoryId, root: &Path) -> (u64, u64, u64) 
     if !root.exists() {
         return (0, 0, 0);
     }
+    // Single-file targets (memory.dmp, one-off crash dumps)
+    if root.is_file() {
+        if should_clean_file(cat_id, root) {
+            let sz = fs::metadata(root).map(|m| m.len()).unwrap_or(0);
+            if remove_file_fast(root) {
+                return (sz, 1, 0);
+            }
+            return (0, 0, 1);
+        }
+        return (0, 0, 0);
+    }
     let Ok(entries) = fs::read_dir(root) else {
         return (0, 0, 0);
     };
@@ -480,7 +649,9 @@ fn clean_root_parallel(cat_id: CleanCategoryId, root: &Path) -> (u64, u64, u64) 
                             let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
                             files.push((p.to_path_buf(), sz));
                         }
-                    } else if entry.file_type().is_dir() && cat_id != CleanCategoryId::ExplorerCaches {
+                    } else if entry.file_type().is_dir()
+                        && cat_id != CleanCategoryId::ExplorerCaches
+                    {
                         dirs.push(p.to_path_buf());
                     }
                 }
@@ -496,7 +667,10 @@ fn clean_root_parallel(cat_id: CleanCategoryId, root: &Path) -> (u64, u64, u64) 
                                 (0u64, 0u64, 1u64)
                             }
                         })
-                        .reduce(|| (0, 0, 0), |(a1, b1, c1), (a2, b2, c2)| (a1 + a2, b1 + b2, c1 + c2));
+                        .reduce(
+                            || (0, 0, 0),
+                            |(a1, b1, c1), (a2, b2, c2)| (a1 + a2, b1 + b2, c1 + c2),
+                        );
                     freed += f;
                     deleted += d;
                     skipped += s;
@@ -586,10 +760,8 @@ mod tests {
 
     #[test]
     fn parallel_temp_cleanup_deletes_nested_and_readonly_files() {
-        let root = std::env::temp_dir().join(format!(
-            "reforge_cleaner_test_{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("reforge_cleaner_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let nested = root.join("sub_a").join("sub_b");
         fs::create_dir_all(&nested).unwrap();

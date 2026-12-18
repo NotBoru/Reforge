@@ -1,11 +1,11 @@
 use crate::config::{self, PortableConfig, ReforgeProfile};
 use crate::core::app_icons::{self, IconFetchRequest, RgbaIcon};
-use crate::core::catalog::{catalog, AppCategory, CatalogApp};
+use crate::core::catalog::{AppCategory, CatalogApp, catalog};
 use crate::core::cleaner::{self, CleanCategoryId, CleanExecResult, CleanScanResult};
 use crate::core::debloater::{self, BloatPackage, BloatSafety, DeepDebloatAction};
-use crate::core::installer::{
-    self, InstallEvent, InstallJob, InstallStage, WingetSearchResult,
-};
+use crate::core::game::{self, GameCandidate};
+use crate::core::installer::{self, InstallEvent, InstallJob, InstallStage, WingetSearchResult};
+use crate::core::specs::{self, HardwareReport, RamCleanResult};
 use crate::core::startup::{self, StartupItem};
 use crate::core::tweaks::{self, SystemTweak, TweakCategory, TweakId};
 use crate::core::uninstaller::{
@@ -17,13 +17,13 @@ use crate::core::winapi::{self, SystemInfo};
 use crate::i18n::Lang;
 use crate::ui::icons;
 use crate::ui::motion::MotionState;
-use crate::ui::theme::{self, ThemeMode, FONT_MEDIUM};
+use crate::ui::theme::{self, FONT_MEDIUM, ThemeMode};
 use crate::ui::views;
 use iced::alignment::Vertical;
 use iced::widget::image::Handle as ImageHandle;
 use iced::widget::scrollable::{AbsoluteOffset, Viewport};
-use iced::widget::{button, column, container, operation, row, stack, text, Id, Space};
-use iced::{window, Element, Length, Padding, Subscription, Task, Theme};
+use iced::widget::{Id, Space, button, column, container, operation, row, stack, text};
+use iced::{Element, Length, Padding, Subscription, Task, Theme, window};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -99,6 +99,7 @@ pub enum Tab {
     Debloater,
     Startup,
     Tweaks,
+    Specs,
     Settings,
 }
 
@@ -167,6 +168,21 @@ pub enum ToastKind {
 pub struct Toast {
     pub message: String,
     pub kind: ToastKind,
+    pub expires_at: Instant,
+}
+
+impl Toast {
+    pub fn new(message: String, kind: ToastKind) -> Self {
+        let ttl = match kind {
+            ToastKind::Error => Duration::from_secs(6),
+            _ => Duration::from_secs(4),
+        };
+        Self {
+            message,
+            kind,
+            expires_at: Instant::now() + ttl,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -180,6 +196,7 @@ pub enum Message {
     ElevateAsAdmin,
     SyncDwmTitlebar,
     DismissToast,
+    ToastTick,
     OpenPath(String),
     OpenUrl(String),
     PollStreams,
@@ -293,6 +310,24 @@ pub enum Message {
     ExecuteConfirmedTweaks,
     TweaksReloaded(Vec<SystemTweak>),
 
+    // Specs & Performance
+    RefreshHardware,
+    HardwareLoaded(HardwareReport),
+    OptimizeRam,
+    RamOptimized(RamCleanResult),
+    ApplyMaxPerformance,
+    MaxPerformanceApplied(Result<Vec<String>, String>),
+    RestorePowerDefaults,
+    PowerDefaultsRestored(Result<(), String>),
+    ToggleGpuScheduling(bool),
+    ScanGameProcesses,
+    GameProcessesLoaded(Vec<GameCandidate>),
+    SelectGameProcess(u32),
+    BoostGame,
+    GameBoosted(Result<Vec<String>, String>),
+    RestoreGameBoost,
+    GameBoostRestored(Result<(), String>),
+
     // Settings
     SetMaxConcurrency(usize),
     SetAutoCleanup(bool),
@@ -391,6 +426,21 @@ pub struct App {
     pub tweaks: Vec<SystemTweak>,
     pub tweak_filter: Option<TweakCategory>,
 
+    // Specs & performance tuning
+    pub hw: HardwareReport,
+    pub hw_loading: bool,
+    pub ram_cleaning: bool,
+    pub last_ram_clean: Option<RamCleanResult>,
+    pub perf_applying: bool,
+    pub perf_actions: Vec<String>,
+    pub game_candidates: Vec<GameCandidate>,
+    pub game_selected: Option<u32>,
+    pub game_scanning: bool,
+    pub game_boosting: bool,
+    pub game_actions: Vec<String>,
+    pub game_boosted_pid: Option<u32>,
+    pub game_boosted_exe: Option<String>,
+
     preview_modal_on_load: bool,
     has_cli_overrides: bool,
 }
@@ -416,6 +466,7 @@ impl App {
                     "debloater" => Tab::Debloater,
                     "startup" => Tab::Startup,
                     "tweaks" => Tab::Tweaks,
+                    "specs" | "performance" => Tab::Specs,
                     "settings" => Tab::Settings,
                     _ => Tab::Installer,
                 };
@@ -457,7 +508,8 @@ impl App {
 
         // Instant synchronous load of already-cached catalog icons (<5 ms on warm launches)
         let (cached_raw, missing_domains) = app_icons::load_disk_cached_web_icons(&catalog_domains);
-        let mut catalog_icons: HashMap<String, ImageHandle> = HashMap::with_capacity(cached_raw.len());
+        let mut catalog_icons: HashMap<String, ImageHandle> =
+            HashMap::with_capacity(cached_raw.len());
         for (k, rgba) in cached_raw {
             catalog_icons.insert(k, rgba.into_handle());
         }
@@ -551,6 +603,19 @@ impl App {
 
             tweaks: Vec::new(),
             tweak_filter: None,
+            hw: HardwareReport::default(),
+            hw_loading: true,
+            ram_cleaning: false,
+            last_ram_clean: None,
+            perf_applying: false,
+            perf_actions: Vec::new(),
+            game_candidates: Vec::new(),
+            game_selected: None,
+            game_scanning: false,
+            game_boosting: false,
+            game_actions: Vec::new(),
+            game_boosted_pid: None,
+            game_boosted_exe: None,
             preview_modal_on_load,
             has_cli_overrides,
         };
@@ -572,10 +637,12 @@ impl App {
                 tokio::task::spawn_blocking(startup::scan_startup_items),
                 |r| Message::StartupItemsLoaded(r.unwrap_or_default()),
             ),
-            Task::perform(
-                tokio::task::spawn_blocking(tweaks::load_all_tweaks),
-                |r| Message::TweaksReloaded(r.unwrap_or_default()),
-            ),
+            Task::perform(tokio::task::spawn_blocking(tweaks::load_all_tweaks), |r| {
+                Message::TweaksReloaded(r.unwrap_or_default())
+            }),
+            Task::perform(tokio::task::spawn_blocking(specs::collect_hardware), |r| {
+                Message::HardwareLoaded(r.unwrap_or_default())
+            }),
             Task::perform(
                 async {
                     tokio::time::sleep(Duration::from_millis(120)).await;
@@ -643,6 +710,10 @@ impl App {
             || self.traces_scanning
             || self.winget_searching
             || self.winget_bootstrapping
+            || self.ram_cleaning
+            || self.perf_applying
+            || self.game_scanning
+            || self.game_boosting
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -657,6 +728,9 @@ impl App {
         }
         if self.motion.is_animating(self.has_live_spinner()) {
             subs.push(window::frames().map(Message::AnimationTick));
+        }
+        if self.toast.is_some() {
+            subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Message::ToastTick));
         }
         Subscription::batch(subs)
     }
@@ -781,19 +855,16 @@ impl App {
                 continue;
             }
             if q.is_empty() {
-                let rank = if app_icons::lookup_icon_db_url(
-                    &self.winget_icon_db,
-                    &item.id,
-                    &item.name,
-                )
-                .is_some()
-                {
-                    0
-                } else if app_icons::publisher_known_domain(&item.publisher).is_some() {
-                    1
-                } else {
-                    2
-                };
+                let rank =
+                    if app_icons::lookup_icon_db_url(&self.winget_icon_db, &item.id, &item.name)
+                        .is_some()
+                    {
+                        0
+                    } else if app_icons::publisher_known_domain(&item.publisher).is_some() {
+                        1
+                    } else {
+                        2
+                    };
                 scored.push((rank, idx));
             } else {
                 let name_l = item.name.to_lowercase();
@@ -973,11 +1044,9 @@ impl App {
             }
         }
         let ulow = upd.name.to_lowercase();
-        if let Some(inst) = self
-            .installed_apps
-            .iter()
-            .find(|i| i.name.to_lowercase().contains(&ulow) || ulow.contains(&i.name.to_lowercase()))
-        {
+        if let Some(inst) = self.installed_apps.iter().find(|i| {
+            i.name.to_lowercase().contains(&ulow) || ulow.contains(&i.name.to_lowercase())
+        }) {
             if let Some(h) = self.installed_icons.get(&inst.id) {
                 return Some(h);
             }
@@ -992,10 +1061,7 @@ impl App {
     }
 
     fn set_toast(&mut self, msg: impl Into<String>, kind: ToastKind) {
-        self.toast = Some(Toast {
-            message: msg.into(),
-            kind,
-        });
+        self.toast = Some(Toast::new(msg.into(), kind));
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -1008,6 +1074,12 @@ impl App {
                 }
                 if tab == Tab::Debloater && !self.bloat_loaded_once && !self.bloat_scanning {
                     return Task::done(Message::ScanBloatware);
+                }
+                if tab == Tab::Specs {
+                    return Task::batch([
+                        Task::done(Message::RefreshHardware),
+                        Task::done(Message::ScanGameProcesses),
+                    ]);
                 }
                 Task::none()
             }
@@ -1067,6 +1139,14 @@ impl App {
             }
             Message::DismissToast => {
                 self.toast = None;
+                Task::none()
+            }
+            Message::ToastTick => {
+                if let Some(toast) = &self.toast {
+                    if Instant::now() >= toast.expires_at {
+                        self.toast = None;
+                    }
+                }
                 Task::none()
             }
             Message::OpenPath(path) => {
@@ -1261,8 +1341,14 @@ impl App {
             }
             Message::BootstrapWinget => {
                 self.winget_bootstrapping = true;
-                self.set_toast("Downloading WinGet from official Microsoft release...", ToastKind::Info);
-                Task::perform(installer::bootstrap_winget(), Message::BootstrapWingetFinished)
+                self.set_toast(
+                    "Downloading WinGet from official Microsoft release...",
+                    ToastKind::Info,
+                );
+                Task::perform(
+                    installer::bootstrap_winget(),
+                    Message::BootstrapWingetFinished,
+                )
             }
             Message::BootstrapWingetFinished(res) => {
                 self.winget_bootstrapping = false;
@@ -1743,7 +1829,9 @@ impl App {
             Message::DeleteSelectedTraces => {
                 let traces = self.detected_traces.clone();
                 Task::perform(
-                    tokio::task::spawn_blocking(move || uninstaller::delete_selected_traces(&traces)),
+                    tokio::task::spawn_blocking(move || {
+                        uninstaller::delete_selected_traces(&traces)
+                    }),
                     |r| Message::TracesDeleted(r.unwrap_or_default()),
                 )
             }
@@ -1925,10 +2013,9 @@ impl App {
                     return Task::none();
                 };
                 self.bloat_removing = true;
-                Task::perform(
-                    debloater::remove_bloat_packages(packages),
-                    |(ok, fail)| Message::BloatRemoved(ok, fail),
-                )
+                Task::perform(debloater::remove_bloat_packages(packages), |(ok, fail)| {
+                    Message::BloatRemoved(ok, fail)
+                })
             }
             Message::BloatRemoved(ok, fail) => {
                 self.bloat_removing = false;
@@ -2108,6 +2195,192 @@ impl App {
                 Task::none()
             }
 
+            Message::RefreshHardware => {
+                self.hw_loading = true;
+                Task::perform(tokio::task::spawn_blocking(specs::collect_hardware), |r| {
+                    Message::HardwareLoaded(r.unwrap_or_default())
+                })
+            }
+            Message::HardwareLoaded(hw) => {
+                self.hw = hw;
+                self.hw_loading = false;
+                Task::none()
+            }
+            Message::OptimizeRam => {
+                if self.ram_cleaning {
+                    return Task::none();
+                }
+                self.ram_cleaning = true;
+                Task::perform(tokio::task::spawn_blocking(specs::deep_clean_ram), |r| {
+                    Message::RamOptimized(r.unwrap_or_default())
+                })
+            }
+            Message::RamOptimized(res) => {
+                self.ram_cleaning = false;
+                self.set_toast(
+                    format!(
+                        "Freed {} of RAM ({} processes trimmed{}).",
+                        winapi::format_bytes(res.freed_bytes),
+                        res.processes_trimmed,
+                        if res.standby_purged {
+                            ", standby list purged"
+                        } else {
+                            ""
+                        }
+                    ),
+                    ToastKind::Success,
+                );
+                self.last_ram_clean = Some(res);
+                Task::done(Message::RefreshHardware)
+            }
+            Message::ApplyMaxPerformance => {
+                if self.perf_applying {
+                    return Task::none();
+                }
+                self.perf_applying = true;
+                Task::perform(
+                    tokio::task::spawn_blocking(specs::apply_max_performance),
+                    |r| Message::MaxPerformanceApplied(r.unwrap_or_else(|e| Err(e.to_string()))),
+                )
+            }
+            Message::MaxPerformanceApplied(res) => {
+                self.perf_applying = false;
+                match res {
+                    Ok(actions) => {
+                        let count = actions.len();
+                        self.perf_actions = actions;
+                        self.set_toast(
+                            format!(
+                                "Performance mode applied ({count} settings). Reboot not required."
+                            ),
+                            ToastKind::Success,
+                        );
+                    }
+                    Err(e) => self.set_toast(e, ToastKind::Error),
+                }
+                Task::done(Message::RefreshHardware)
+            }
+            Message::RestorePowerDefaults => {
+                Task::perform(tokio::task::spawn_blocking(specs::restore_balanced), |r| {
+                    Message::PowerDefaultsRestored(r.unwrap_or_else(|e| Err(e.to_string())))
+                })
+            }
+            Message::PowerDefaultsRestored(res) => {
+                match res {
+                    Ok(()) => {
+                        self.perf_actions.clear();
+                        self.set_toast("Balanced power plan restored.", ToastKind::Success);
+                    }
+                    Err(e) => self.set_toast(e, ToastKind::Error),
+                }
+                Task::done(Message::RefreshHardware)
+            }
+            Message::ToggleGpuScheduling(enabled) => {
+                match specs::set_gpu_scheduling(enabled) {
+                    Ok(actual) => {
+                        self.hw.gpu_scheduling = actual;
+                        self.set_toast(
+                            if actual {
+                                "Hardware-Accelerated GPU Scheduling enabled. Reboot to apply."
+                            } else {
+                                "Hardware-Accelerated GPU Scheduling disabled. Reboot to apply."
+                            },
+                            ToastKind::Info,
+                        );
+                    }
+                    Err(e) => self.set_toast(e, ToastKind::Error),
+                }
+                Task::none()
+            }
+            Message::ScanGameProcesses => {
+                if self.game_scanning {
+                    return Task::none();
+                }
+                self.game_scanning = true;
+                Task::perform(tokio::task::spawn_blocking(game::list_candidates), |r| {
+                    Message::GameProcessesLoaded(r.unwrap_or_default())
+                })
+            }
+            Message::GameProcessesLoaded(list) => {
+                self.game_scanning = false;
+                let still_here = self
+                    .game_selected
+                    .map(|pid| list.iter().any(|c| c.pid == pid))
+                    .unwrap_or(false);
+                if !still_here {
+                    self.game_selected = list.first().map(|c| c.pid);
+                }
+                self.game_candidates = list;
+                Task::none()
+            }
+            Message::SelectGameProcess(pid) => {
+                self.game_selected = Some(pid);
+                Task::none()
+            }
+            Message::BoostGame => {
+                if self.game_boosting {
+                    return Task::none();
+                }
+                let Some(cand) = self
+                    .game_candidates
+                    .iter()
+                    .find(|c| Some(c.pid) == self.game_selected)
+                    .cloned()
+                else {
+                    self.set_toast("Select a running app first.", ToastKind::Info);
+                    return Task::none();
+                };
+                self.game_boosting = true;
+                let exe = cand.exe_path.clone();
+                Task::perform(
+                    tokio::task::spawn_blocking(move || game::boost_game(cand.pid, &exe)),
+                    |r| Message::GameBoosted(r.unwrap_or_else(|e| Err(e.to_string()))),
+                )
+            }
+            Message::GameBoosted(res) => {
+                self.game_boosting = false;
+                match res {
+                    Ok(actions) => {
+                        let count = actions.len();
+                        self.game_actions = actions;
+                        self.game_boosted_pid = self.game_selected;
+                        self.game_boosted_exe = self
+                            .game_candidates
+                            .iter()
+                            .find(|c| Some(c.pid) == self.game_selected)
+                            .map(|c| c.exe_path.clone());
+                        self.set_toast(
+                            format!("Game boost applied ({count} actions)."),
+                            ToastKind::Success,
+                        );
+                    }
+                    Err(e) => self.set_toast(e, ToastKind::Error),
+                }
+                Task::none()
+            }
+            Message::RestoreGameBoost => {
+                let (Some(pid), Some(exe)) = (self.game_boosted_pid, self.game_boosted_exe.clone())
+                else {
+                    return Task::none();
+                };
+                Task::perform(
+                    tokio::task::spawn_blocking(move || game::restore_game(pid, &exe)),
+                    |r| Message::GameBoostRestored(r.unwrap_or_else(|e| Err(e.to_string()))),
+                )
+            }
+            Message::GameBoostRestored(res) => {
+                match res {
+                    Ok(()) => {
+                        self.game_actions.clear();
+                        self.game_boosted_pid = None;
+                        self.game_boosted_exe = None;
+                        self.set_toast("Game boost reverted.", ToastKind::Success);
+                    }
+                    Err(e) => self.set_toast(e, ToastKind::Error),
+                }
+                Task::none()
+            }
+
             Message::SetMaxConcurrency(n) => {
                 self.config.max_concurrent_installs = n.clamp(1, 6);
                 config::save_config(&self.config);
@@ -2179,10 +2452,9 @@ impl App {
         let (tx, rx) = mpsc::unbounded_channel();
         self.update_rx = Some(Arc::new(Mutex::new(rx)));
         let conc = self.config.max_concurrent_installs.min(3);
-        Task::perform(
-            updater::run_updates_batch(ids, conc, tx),
-            |_| Message::UpdatesBatchDone,
-        )
+        Task::perform(updater::run_updates_batch(ids, conc, tx), |_| {
+            Message::UpdatesBatchDone
+        })
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -2196,6 +2468,7 @@ impl App {
             Tab::Debloater => views::debloater::view(self, p),
             Tab::Startup => views::startup::view(self, p),
             Tab::Tweaks => views::tweaks::view(self, p),
+            Tab::Specs => views::specs::view(self, p),
             Tab::Settings => views::settings::view(self, p),
         };
 
@@ -2219,27 +2492,36 @@ impl App {
                 ToastKind::Error => p.danger,
             };
             let toast_ic: Element<'_, Message> = match toast.kind {
-                ToastKind::Success => icons::check(13.0, accent).into(),
-                ToastKind::Error => icons::alert_triangle(13.0, accent).into(),
-                ToastKind::Info => icons::info(13.0, accent).into(),
+                ToastKind::Success => icons::check(14.0, accent).into(),
+                ToastKind::Error => icons::alert_triangle(14.0, accent).into(),
+                ToastKind::Info => icons::info(14.0, accent).into(),
             };
+
+            let icon_tile = container(toast_ic)
+                .width(Length::Fixed(28.0))
+                .height(Length::Fixed(28.0))
+                .center_x(Length::Fixed(28.0))
+                .center_y(Length::Fixed(28.0))
+                .style(theme::toast_icon_style(accent));
 
             let toast_bar = container(
                 row![
-                    toast_ic,
+                    icon_tile,
                     text(&toast.message)
                         .font(FONT_MEDIUM)
-                        .size(12)
-                        .color(p.text_primary),
+                        .size(12.5)
+                        .color(p.text_primary)
+                        .width(Length::Fill),
                     button(icons::close(11.0, p.text_muted))
-                        .padding([3, 4])
+                        .padding([4, 4])
                         .style(theme::btn_ghost(p))
                         .on_press(Message::DismissToast),
                 ]
-                .spacing(9)
+                .spacing(10)
                 .align_y(Vertical::Center),
             )
-            .padding([9, 13])
+            .max_width(520.0)
+            .padding([9, 11])
             .style(theme::toast_style(p));
 
             layers.push(
@@ -2247,7 +2529,7 @@ impl App {
                     column![
                         Space::new().height(Length::Fill),
                         row![Space::new().width(Length::Fill), toast_bar]
-                            .padding(Padding::from(16.0)),
+                            .padding(Padding::from(20.0)),
                     ]
                     .width(Length::Fill)
                     .height(Length::Fill),

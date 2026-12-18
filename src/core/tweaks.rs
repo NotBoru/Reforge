@@ -1,6 +1,6 @@
 use crate::core::winapi::hidden_std_cmd;
-use winreg::enums::*;
 use winreg::RegKey;
+use winreg::enums::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TweakCategory {
@@ -303,16 +303,7 @@ pub fn detect_tweak_state(id: TweakId) -> bool {
 }
 
 pub fn load_all_tweaks() -> Vec<SystemTweak> {
-    let defs: &[(
-        TweakId,
-        TweakCategory,
-        &str,
-        &str,
-        &str,
-        &str,
-        bool,
-        bool,
-    )] = &[
+    let defs: &[(TweakId, TweakCategory, &str, &str, &str, &str, bool, bool)] = &[
         // Performance
         (
             TweakId::UltimatePowerPlan,
@@ -399,7 +390,7 @@ pub fn load_all_tweaks() -> Vec<SystemTweak> {
             TweakCategory::Performance,
             "Disable Hibernation (Free hiberfil.sys)",
             "Desativar Hibernação (Liberar hiberfil.sys)",
-            "Reclaims 6–16 GB of SSD space immediately (note: disables Fast Startup)",
+            "Reclaims 6 to 16 GB of SSD space immediately (note: disables Fast Startup)",
             "Libera 6 a 16 GB no SSD imediatamente (obs: desativa Inicialização Rápida)",
             false,
             true,
@@ -734,7 +725,12 @@ fn apply_tweak_raw(id: TweakId, enable: bool) -> Result<(), String> {
         }
         TweakId::DisableGameDvr => {
             let v = if enable { 0 } else { 1 };
-            write_u32(HKEY_CURRENT_USER, r"System\GameConfigStore", "GameDVR_Enabled", v)?;
+            write_u32(
+                HKEY_CURRENT_USER,
+                r"System\GameConfigStore",
+                "GameDVR_Enabled",
+                v,
+            )?;
             let _ = write_u32(
                 HKEY_CURRENT_USER,
                 r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
@@ -750,8 +746,7 @@ fn apply_tweak_raw(id: TweakId, enable: bool) -> Result<(), String> {
             if enable { 1 } else { 0 },
         ),
         TweakId::GamingMmcssPriority => {
-            let sys_prof =
-                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
+            let sys_prof = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
             let games = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
             if enable {
                 write_u32(HKEY_LOCAL_MACHINE, sys_prof, "SystemResponsiveness", 0)?;
@@ -777,7 +772,12 @@ fn apply_tweak_raw(id: TweakId, enable: bool) -> Result<(), String> {
                     "GameDVR_DXGIHonorFSEWindowsCompatible",
                     1,
                 )?;
-                write_u32(HKEY_CURRENT_USER, path, "GameDVR_HonorUserFSEBehaviorMode", 1)
+                write_u32(
+                    HKEY_CURRENT_USER,
+                    path,
+                    "GameDVR_HonorUserFSEBehaviorMode",
+                    1,
+                )
             } else {
                 write_u32(HKEY_CURRENT_USER, path, "GameDVR_FSEBehaviorMode", 0)?;
                 write_u32(
@@ -786,7 +786,12 @@ fn apply_tweak_raw(id: TweakId, enable: bool) -> Result<(), String> {
                     "GameDVR_DXGIHonorFSEWindowsCompatible",
                     0,
                 )?;
-                write_u32(HKEY_CURRENT_USER, path, "GameDVR_HonorUserFSEBehaviorMode", 0)
+                write_u32(
+                    HKEY_CURRENT_USER,
+                    path,
+                    "GameDVR_HonorUserFSEBehaviorMode",
+                    0,
+                )
             }
         }
         TweakId::RawMouseAndNoStickyKeys => {
@@ -925,7 +930,12 @@ fn apply_tweak_raw(id: TweakId, enable: bool) -> Result<(), String> {
         }
         TweakId::ShowExtensionsAndHidden => {
             let adv = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
-            write_u32(HKEY_CURRENT_USER, adv, "HideFileExt", if enable { 0 } else { 1 })?;
+            write_u32(
+                HKEY_CURRENT_USER,
+                adv,
+                "HideFileExt",
+                if enable { 0 } else { 1 },
+            )?;
             write_u32(HKEY_CURRENT_USER, adv, "Hidden", if enable { 1 } else { 2 })
         }
         TweakId::EnableTaskbarEndTask => write_u32(
